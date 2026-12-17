@@ -459,6 +459,12 @@ a.btn{text-decoration:none;color:inherit;display:inline-flex;align-items:center;
 .zgrid button small{font-size:.72rem;color:var(--muted);white-space:nowrap}
 .zgrid button[aria-pressed="true"]{background:#356D82;border-color:#356D82;color:#fff}
 .zgrid button[aria-pressed="true"] small{color:#dfeef3}
+.zglist{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:6px 14px}
+@media (max-width:520px){.zglist{grid-template-columns:1fr}}
+.zglist label{display:flex;align-items:center;gap:8px;margin:0;font-weight:400}
+.zglist label b{font-size:1.1rem;width:1.4em;text-align:center;flex:none}
+.zglist input{flex:1;min-width:0;margin:0}
+.zglist input.chg{border-color:#356D82;background:#eef6f9}
 @media (max-width:420px){ .zgrid{grid-template-columns:repeat(4,1fr)} } .rt td.yrs{font-size:.85rem;font-variant-numeric:tabular-nums}
 .sh-note{font-size:.82rem;color:var(--muted);margin:8px 0 0}
 .rt td.num,.rt th.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
@@ -632,6 +638,10 @@ button.isbusy{opacity:.6}
         <div class="zgrid" id="tsPick" role="group" aria-label="建議點太歲燈的生肖"></div>
         <p class="hint" id="tsPickHint"></p>
         <button class="btn ghost small" id="tsReset" type="button" data-en="Restore default">恢復預設</button>
+        <label style="margin-top:16px" data-en="Rituals by zodiac sign (for preparing baskets)">各生肖制改項目（準備籃子用）</label>
+        <div class="zglist" id="zgList"></div>
+        <p class="hint" id="zgHint"></p>
+        <button class="btn ghost small" id="zgReset" type="button" data-en="Restore default">恢復預設</button>
       </div>
       <div class="pwcard" id="itemEv">
         <h3 id="evHead"></h3>
@@ -1047,7 +1057,7 @@ let LOADING = false;   // 登入後第一次讀報名名單時
 let BOOT = null;      // 登入時一起帶回來的設定和名單
 let SETTINGS = { lamp:{status:"open"}, events: CONFIG.events.map(e=>({...e})) };
 // 網頁版本號：每次推網頁就改這裡（日期＋當天第幾版）；NEED_BACKEND＝這版網頁需要的後端版本（舊的會提醒更新 Code.gs）
-const WEB_VERSION = "20261209v1", NEED_BACKEND = "20261206v4";
+const WEB_VERSION = "20261217v1", NEED_BACKEND = "20261206v4";
 // 版本比大小：20261206v3 → 日期、第幾版分開比
 const verKey = v => { const m=String(v||"").match(/^(\d{8})v(\d+)$/); return m ? +m[1]*1000 + +m[2] : 0; };
 const verLine = () => { const b=(SETTINGS&&SETTINGS.backendVersion)||""; return t(`網頁 ${WEB_VERSION}｜後端 ${b||"未更新"}`,`Web ${WEB_VERSION} | Backend ${b||"not updated"}`); };
@@ -1070,14 +1080,15 @@ const yearText = y => EN() ? `${y} (Year of the ${ZODIAC_EN["鼠牛虎兔龍蛇�
 const yearTitle = y => EN() ? `${y} Lamp Lighting & Tai Sui Blessing` : `${y} ${ganzhi(y)}年 ${CONFIG.lampTitle}`;
 /* ===== 流年太歲：依年份自動算（規則見專案文件「流年太歲與神煞查法」） ===== */
 const BRANCH="子丑寅卯辰巳午未申酉戌亥", ZODIACS="鼠牛虎兔龍蛇馬羊猴雞狗豬";
-// 十二神煞：從當年生肖（太歲）往後順數；第二個值是常見的制改項目
-const TS_STARS=[["太歲","安太歲"],["太陽",""],["喪門","制喪門"],["太陰",""],["五鬼、官符","制五鬼"],["死符","制死符"],
-  ["歲破","安太歲"],["龍德",""],["白虎","制白虎"],["福德",""],["天狗、吊客","制天狗"],["病符","制病符"]];
+// 十二神煞：照台北松山慈惠堂的排法，從當年生肖（太歲）往回（逆著）數；第二個值是制改項目
+// （2027 丁未年用松山 116 年行事曆驗過；以後台「各生肖制改項目」為準）
+const TS_STARS=[["太歲當頭","安太歲"],["天空","制天空"],["喪門","制喪門"],["歲殺","制歲殺"],["五鬼","制五鬼"],["死符","制死符"],
+  ["太歲對沖","安太歲"],["龍德","拜龍德星君"],["白虎","制白虎"],["",""],["天狗弔客","制天狗弔客"],["病符","制病符"]];
 // 六十甲子值年太歲星君，從甲子年（1984）起
 const TS_GENERALS="金辨陳材耿章沈興趙達郭燦王濟李素劉旺康志施廣任保郭嘉汪文魯先龍仲董德鄭但陸明魏仁方傑蔣崇白敏封濟鄒鐺傅佑鄔桓范寧彭泰徐單章詞楊仙管仲唐傑姜武謝太盧秘楊信賀諤皮時李誠吳遂文哲繆丙徐浩程寶倪秘葉堅丘德朱得張朝萬清辛亞楊彥黎卿傅黨毛梓石政洪充虞程";
 const tsGeneral = y => t("", "General ") + TS_GENERALS.substr((((y-1984)%60+60)%60)*2, 2) + t("大將軍", " (大將軍)");
-const TS_STARS_EN=[["Tai Sui","Pay respects to Tai Sui"],["Sun",""],["Mourning Door","Neutralize Mourning Door"],["Moon",""],["Five Ghosts / Official Charm","Neutralize Five Ghosts"],["Death Charm","Neutralize Death Charm"],
-  ["Year Breaker","Pay respects to Tai Sui"],["Dragon Virtue",""],["White Tiger","Neutralize White Tiger"],["Fortune Virtue",""],["Heavenly Dog / Mourning Guest","Neutralize Heavenly Dog"],["Sickness Charm","Neutralize Sickness Charm"]];
+const TS_STARS_EN=[["Tai Sui","Pay respects to Tai Sui"],["Heavenly Void","Neutralize Heavenly Void"],["Mourning Door","Neutralize Mourning Door"],["Year Killer","Neutralize Year Killer"],["Five Ghosts","Neutralize Five Ghosts"],["Death Charm","Neutralize Death Charm"],
+  ["Clash with Tai Sui","Pay respects to Tai Sui"],["Dragon Virtue","Honor the Dragon Virtue Star"],["White Tiger","Neutralize White Tiger"],["",""],["Heavenly Dog / Mourning Guest","Neutralize Heavenly Dog"],["Sickness Charm","Neutralize Sickness Charm"]];
 // 生肖（0＝鼠）和當年太歲的關係：值、沖、刑、害、破
 function tsRel(year, zi){
   const y=((year-4)%12+12)%12, a=BRANCH[y], b=BRANCH[zi], d=((zi-y)%12+12)%12, r=[];
@@ -1088,9 +1099,16 @@ function tsRel(year, zi){
   if(pair(["子酉","丑辰","寅亥","卯午","巳申","未戌"])) r.push("破");
   return r;
 }
-const tsStar = (year, zi) => (EN()?TS_STARS_EN:TS_STARS)[((zi-(((year-4)%12+12)%12))%12+12)%12];
+const tsStar = (year, zi, zh) => (EN()&&!zh?TS_STARS_EN:TS_STARS)[(((((year-4)%12+12)%12)-zi)%12+12)%12];
 // 今年建議點太歲燈的生肖：有設定照設定（例如照松山慈惠堂公布的），沒設定照規則（本命、沖、刑、害、破）
 const tsDefault = Y => [...ZODIACS].filter((z,i)=>tsRel(Y,i).length);
+// 各生肖制改項目（存中文，用「、」分開）：後台有改照改的，沒改照規則（建議太歲燈的加「安太歲」＋神煞的制改）
+const zgDefault = (Y, z, S) => { const zi=ZODIACS.indexOf(z); if(zi<0) return "";
+  return [...new Set([tsChosen(Y,S).includes(z)?"安太歲":"", tsStar(Y,zi,true)[1]].filter(Boolean))].join("、"); };
+const zgCustom = (Y, z, S) => { const c=((S||SETTINGS).lamp||{}).zhigai, v=c&&c[Y]&&c[Y][z]; return typeof v==="string" ? v : null; };
+const zgOf = (Y, z, S) => { const c=zgCustom(Y,z,S); return c!=null ? c : zgDefault(Y,z,S); };
+const ZG_EN = {"安太歲":"Pay respects to Tai Sui","拜龍德星君":"Honor the Dragon Virtue Star","制天空":"Neutralize Heavenly Void","制喪門":"Neutralize Mourning Door","制歲殺":"Neutralize Year Killer","制五鬼":"Neutralize Five Ghosts","制死符":"Neutralize Death Charm","制白虎":"Neutralize White Tiger","制天狗弔客":"Neutralize Heavenly Dog","制天狗":"Neutralize Heavenly Dog","制病符":"Neutralize Sickness Charm","過車關":"Vehicle safety blessing","車關":"Vehicle safety blessing"};
+const zgList = (Y, z) => zgOf(Y,z).split(/[、，,\s]+/).filter(Boolean).map(x=>EN()?(ZG_EN[x]||x):x);
 function tsChosen(Y, S){ const c=((S||SETTINGS).lamp||{}).taisui; const v=c&&c[Y]; return Array.isArray(v) ? v.filter(z=>ZODIACS.includes(z)) : tsDefault(Y); }
 const tsRelText = r => EN() ? (r.includes("值") ? "Own Tai Sui year" + (r.includes("刑")?", self-punishment":"") : r.length ? r.map(x=>REL_EN[x]).join(", ").replace(/^./,c=>c.toUpperCase()) : "")
   : r.includes("值") ? "值太歲（本命年）" + (r.includes("刑")?"、自刑":"") : r.length ? r.join("、")+"太歲" : "";
@@ -1668,7 +1686,26 @@ function renderTsPick(){
     ? (custom ? `${Y} has been changed (not the default). ` : `${Y} uses the default: signs in their own year, clash, punishment, harm or break are all ticked. `) + "When Songshan Tsu Hui Temple announces its list, tick the signs to match, then press \"Save registration settings\" below. The home page, the helper and the form reminders all follow this."
     : (custom ? `${Y} 年已經改過（不是預設）。` : `${Y} 年目前用預設：本命、沖、刑、害、破的生肖都勾。`) + "松山慈惠堂公布後，照著勾選，再按下方「儲存報名項目」。首頁、小幫手、報名表的提醒都會照這裡。";
   $("tsReset").hidden=!custom;
+  renderZg();
 }
+// 各生肖制改項目：一個生肖一格，預設照規則；改了跟預設不同才存（DRAFT.lamp.zhigai[年][生肖]）
+function renderZg(){
+  const Y=Number(DRAFT.lamp.year)||curYear(), c=(DRAFT.lamp.zhigai||{})[Y]||{};
+  $("zgList").innerHTML=[...ZODIACS].map(z=>`<label><b>${z}</b><input type="text" maxlength="40" data-zg="${z}" value="${esc(zgOf(Y,z,DRAFT))}" placeholder="${esc(t("沒有","None"))}"${z in c?' class="chg"':""} aria-label="${esc(EN()?ZODIAC_EN[z]:z)}"></label>`).join("");
+  const custom=Object.keys(c).length>0;
+  $("zgHint").textContent = EN()
+    ? (custom ? `${Y} has been changed (highlighted boxes). ` : `${Y} uses the default, worked out the way Songshan Tsu Hui Temple does it. `) + "Match the temple's yearly calendar; separate items with 、 (e.g. add 過車關). The zodiac headings in the lamp lists show these. Then press \"Save registration settings\" below."
+    : (custom ? `${Y} 年已經改過（藍框是改過的）。` : `${Y} 年目前用預設（照松山慈惠堂的排法算）。`) + "照堂裡的年度行事曆改，多個項目用「、」分開（例如加「過車關」）。點燈名冊依生肖排時，每個生肖的小標會寫這些。改好按下方「儲存報名項目」。";
+  $("zgReset").hidden=!custom;
+}
+$("zgList").addEventListener("input", e=>{ const i=e.target.closest("[data-zg]"); if(!i) return;
+  const Y=Number(DRAFT.lamp.year)||curYear(), z=i.dataset.zg, v=i.value.trim().replace(/[，,\s]+/g,"、");
+  DRAFT.lamp.zhigai=DRAFT.lamp.zhigai||{}; const c=DRAFT.lamp.zhigai[Y]={...(DRAFT.lamp.zhigai[Y]||{})};
+  if(v===zgDefault(Y,z,DRAFT)) delete c[z]; else c[z]=v;
+  if(!Object.keys(c).length) delete DRAFT.lamp.zhigai[Y];
+  i.classList.toggle("chg", z in c); $("zgReset").hidden=!(DRAFT.lamp.zhigai[Y]); });
+$("zgList").addEventListener("change", ()=>renderZg());
+$("zgReset").addEventListener("click", ()=>{ const Y=Number(DRAFT.lamp.year)||curYear(); if(DRAFT.lamp.zhigai) delete DRAFT.lamp.zhigai[Y]; renderZg(); });
 $("tsPick").addEventListener("click", e=>{ const b=e.target.closest("[data-tz]"); if(!b) return;
   const Y=Number(DRAFT.lamp.year)||curYear(), cur=tsChosen(Y, DRAFT), z=b.dataset.tz;
   DRAFT.lamp.taisui=DRAFT.lamp.taisui||{}; DRAFT.lamp.taisui[Y]=[...ZODIACS].filter(x=>x===z ? !cur.includes(z) : cur.includes(x));
@@ -2337,9 +2374,8 @@ function sortPeople(list, type){
 // type：點燈名冊的燈種，有的話多一欄燈號
 // 依生肖排序時，每個生肖前面加一列「羊　3 位」
 // 依生肖排序時，每個生肖前面加一列小標：「羊　3 位　安太歲｜光明燈 2・文昌燈 1」（準備籃子：制改籤、各種燈的符）
-// 制改照一般規則算（流年太歲與神煞查法），太歲燈的生肖照設定；以堂裡年度公告為準
-function zodiacTodo(z){ const zi=ZODIACS.indexOf(z), Y=R.year||curYear(); if(zi<0) return [];
-  const fix=tsStar(Y,zi)[1]; return [...new Set([tsChosen(Y).includes(z)?t("安太歲","Pay respects to Tai Sui"):"", fix].filter(Boolean))]; }
+// 制改照後台「設定 → 點燈 → 各生肖制改項目」（預設照松山慈惠堂的排法算）
+function zodiacTodo(z){ if(!ZODIACS.includes(z)) return []; return zgList(R.year||curYear(), z); }
 function zodiacGroups(list, rows){
   if(!SORTABLE.includes(R.kind) || R.sort!=="zodiac") return rows;
   const out=[]; let cur=null, L=R.kind==="lamp";
@@ -2377,7 +2413,7 @@ function lampSummaryTable(rs){
 const sumHead = (n, m) => t(`<span>共 <b>${n}</b> 位・${m} 份</span>`,`<span><b>${n}</b> ${pl(n,"person","people")} · ${m} form${m===1?"":"s"}</span>`);
 // 依生肖排序：名冊上方多一行每個生肖幾位（一人算一位，點兩種燈也只算一次）
 const zodiacCounts = (rs, ps) => { if(R.sort!=="zodiac") return "";
-  const note = R.kind!=="lamp" ? "" : `<div class="zsum" style="color:var(--muted)">${t("生肖旁的制改項目照一般規則算，以堂裡年度公告為準。","Rituals beside each sign follow the usual rules; the temple's yearly notice comes first.")}</div>`; ps = ps || rs.flatMap(r=>(r.lamps||[]).filter(p=>(p.lampTypes||[]).length));
+  const note = R.kind!=="lamp" ? "" : `<div class="zsum" style="color:var(--muted)">${t("生肖旁的制改項目照「設定 → 各生肖制改項目」。","Rituals beside each sign follow Settings → Rituals by zodiac sign.")}</div>`; ps = ps || rs.flatMap(r=>(r.lamps||[]).filter(p=>(p.lampTypes||[]).length));
   return `<div class="zsum">${t(R.paidOnly?"各生肖人數（已繳清）：":R.unpaidOnly?"各生肖人數（未繳清）：":"各生肖人數（已繳＋未繳）：","People by zodiac: ")}${[...ZODIACS].map(z=>[z,ps.filter(p=>p.zodiac===z).length]).filter(x=>x[1]).map(([z,n])=>`<span>${esc(zText(z))} <b>${n}</b></span>`).join("")}</div>`+note; };
 const lampHead = rs => { const ps=rs.flatMap(r=>(r.lamps||[]).filter(p=>(p.lampTypes||[]).length)); return sumHead(ps.length, rs.filter(r=>(r.lamps||[]).some(p=>(p.lampTypes||[]).length)).length); };
 function sheetLamp(rs){

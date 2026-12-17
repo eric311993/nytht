@@ -1236,6 +1236,14 @@ function saveSettings_(s, me) {
     Object.keys(s.lamp.taisui).forEach(k => { const v = s.lamp.taisui[k]; if (/^\d{4}$/.test(k) && Array.isArray(v)) t[k] = v.filter(z => Z.indexOf(z) >= 0 && String(z).length === 1); });
     s.lamp.taisui = t;
   } else delete s.lamp.taisui;
+  // 各生肖制改項目（後台照堂裡年度行事曆改；沒改的不存，照規則算）：{年: {生肖: "制白虎、過車關"}}
+  if (s.lamp.zhigai && typeof s.lamp.zhigai === "object") {
+    const Z = "鼠牛虎兔龍蛇馬羊猴雞狗豬", t = {};
+    Object.keys(s.lamp.zhigai).forEach(k => { const v = s.lamp.zhigai[k]; if (!/^\d{4}$/.test(k) || !v || typeof v !== "object") return;
+      const o = {}; Object.keys(v).forEach(z => { if (Z.indexOf(z) >= 0 && z.length === 1) o[z] = String(v[z] == null ? "" : v[z]).slice(0, 40); });
+      if (Object.keys(o).length) t[k] = o; });
+    s.lamp.zhigai = t;
+  } else delete s.lamp.zhigai;
   // 交款職責（副堂主、財務能不能確認收款、自己收的款要不要交）：只有堂主和管理員能改
   if (me && (me.role === "owner" || me.role === "admin") && s.handover && typeof s.handover === "object") {
     const h = {}; HO_KEYS.forEach(k => h[k] = s.handover[k] === true); s.handover = h;
@@ -1283,6 +1291,9 @@ function settingsDiff_(a, b) {
   if (Number(al.year) !== Number(bl.year)) out.push("點燈年度：" + (al.year || "—") + " → " + bl.year);
   const at = JSON.stringify((al.taisui || {})[bl.year] || null), bt = JSON.stringify((bl.taisui || {})[bl.year] || null);
   if (at !== bt) out.push(bl.year + " 太歲生肖：" + (((bl.taisui || {})[bl.year]) ? bl.taisui[bl.year].join("") : "恢復預設"));
+  const az = (al.zhigai || {})[bl.year] || {}, bz = (bl.zhigai || {})[bl.year] || {};
+  if (JSON.stringify(az) !== JSON.stringify(bz)) { const ch = "鼠牛虎兔龍蛇馬羊猴雞狗豬".split("").filter(z => (az[z] == null ? null : az[z]) !== (bz[z] == null ? null : bz[z]));
+    out.push(bl.year + " 制改項目：" + ch.map(z => z + (bz[z] == null ? "（恢復預設）" : "「" + (bz[z] || "沒有") + "」")).join("、")); }
   const ae = {}; (a.events || []).forEach(e => ae[e.id] = e);
   (b.events || []).forEach(e => { const o = ae[e.id];
     const kz = FORM_ZH[evKind_(e)];
@@ -1488,7 +1499,7 @@ function sheet_(name) {
 // 同一次呼叫裡帳號、設定只讀一次（MEMO_），也暫存在快取裡 5 分鐘（寫入時清掉）
 let T0_ = 0, MEMO_ = {};
 // 後端版本號：每次改 Code.gs 就改這裡（日期＋當天第幾版）。後台和報名頁最下面會顯示
-const BACKEND_VERSION = "20261207v2";
+const BACKEND_VERSION = "20261217v1";
 const FEATURES_ = ["payMethod", "roles", "handover", "partPay", "huanku", "lidou", "editContact", "waive", "editPerson", "hoTo", "claim"];
 const CACHE_TTL_ = 300;
 function cacheGet_(k) { try { const v = CacheService.getScriptCache().get(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
