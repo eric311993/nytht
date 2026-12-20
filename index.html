@@ -727,7 +727,7 @@ const formKey = r => r.form==="lamp" ? "lamp" : (FORMS_EV.includes(r.form) ? r.f
 // 報名項目狀態：open 開放報名／paused 顯示但不能報名／hidden 不顯示（法會場次）
 let SETTINGS = { lamp:{status:"open"}, events: CONFIG.events.map(e=>({id:e.id, name:e.name, date:e.date||"", status:e.open?"open":"hidden"})) };
 // 網頁版本號：每次推網頁就改這裡（日期＋當天第幾版）；NEED_BACKEND＝這版網頁需要的後端版本（舊的會提醒更新 Code.gs）
-const WEB_VERSION = "20261209v1", NEED_BACKEND = "20261206v3";
+const WEB_VERSION = "20261219v1", NEED_BACKEND = "20261219v1";
 // 版本比大小：20261206v3 → 日期、第幾版分開比
 const verKey = v => { const m=String(v||"").match(/^(\d{8})v(\d+)$/); return m ? +m[1]*1000 + +m[2] : 0; };
 const verLine = () => { const b=(SETTINGS&&SETTINGS.backendVersion)||""; return t(`網頁 ${WEB_VERSION}｜後端 ${b||"未更新"}`,`Web ${WEB_VERSION} | Backend ${b||"not updated"}`); };
@@ -1413,7 +1413,9 @@ async function submitContact(){
 
 // 減免（後台設定的少收金額）：應繳＝原價－減免
 const WV = r => +(r && r.waive && r.waive.amount) || 0;
-const NET = r => ((r.totals && r.totals.all) || 0) - WV(r);
+// 另收款項（後台加的，例：大蓮花一對）：加在原價上
+const FEES = r => (r && Array.isArray(r.fees) ? r.fees : []);
+const NET = r => ((r.totals && r.totals.all) || 0) + FEES(r).reduce((a,x)=>a+(+x.amount||0),0) - WV(r);
 
 /* ---------- 報名表（上半）＋收執聯（下半） ---------- */
 const money = n => n==null ? t("請洽堂裡","Please ask the temple") : "$"+Number(n).toLocaleString();
@@ -1524,7 +1526,7 @@ function formHTML(r){
     ${sec(t("供齋","Food offering"), meals)}
     ${sec(esc(itemsTitle), itemsH)}
     ${r.note?sec(t("備註","Notes"), `<div class="f-sub">${esc(r.note)}</div>`):""}
-    <ul class="f-items${isLamp&&chargeLinesOf(r,true).length>1?" grid2":""}">${chargeLinesOf(r,true).map(([a,b])=>`<li><span>${a}</span><span>${money(b)}</span></li>`).join("")}${WV(r)?`<li><span>${t("減免","Waived")}</span><span>－${money(WV(r))}</span></li>`:""}</ul>
+    <ul class="f-items${isLamp&&chargeLinesOf(r,true).length>1?" grid2":""}">${chargeLinesOf(r,true).map(([a,b])=>`<li><span>${a}</span><span>${money(b)}</span></li>`).join("")}${FEES(r).map(x=>`<li><span>${esc(x.name)}</span><span>${money(x.amount)}</span></li>`).join("")}${WV(r)?`<li><span>${t("減免","Waived")}</span><span>－${money(WV(r))}</span></li>`:""}</ul>
     <div class="f-total"><span class="tot-l">${lampN(r)}${pend?t("目前應繳","Due so far"):t("應繳金額","Amount due")}</span><span class="amt">${money(NET(r))}</span>${stampHTML(r)}</div>
     ${pend?`<p class="f-pend">${t("還有人待擲杯，擲杯後會加上庫錢的費用，再列印收執聯。","Someone has not cast yet. The treasury money is added after casting, and then the receipt is printed.")}</p>`:""}
     <div class="f-temple"><div class="sign"><span>已收 $＿＿＿＿ □現金 □支票#＿＿＿</span><span>經手人簽名＿＿＿＿＿＿</span><span>日期＿＿＿＿＿</span></div><div class="f-qr" aria-hidden="true">${qrSVG(`${CONFIG.siteUrl}/admin?q=${encodeURIComponent(r.ref)}`)}</div></div>
@@ -1536,7 +1538,7 @@ function formHTML(r){
   const nPeople = (r.lamps||[]).length;
   // 收據大小固定：超過 10 位就簡寫成「某某 等 N 位，共 M 盞」
   const extra = !isLamp && (isKuR||isDouR) && extraLinesOf(r).length;   // 禮斗、還祿庫另外報了別的：收據列金額明細
-  const stubList = extra ? chargeLinesOf(r).map(([a,b])=>`<span class="sp">${a}　${money(b)}</span>`).join("")
+  const stubList = (extra ? chargeLinesOf(r).map(([a,b])=>`<span class="sp">${a}　${money(b)}</span>`).join("")
     : isLamp
     // 點燈：照燈種一種一行「光明燈 6 盞：甲、乙…」；一種燈超過 8 位就寫「等 N 位」，收據大小不變
     ? sortLamps([...new Set((r.lamps||[]).flatMap(p=>p.lampTypes||[]))]).map(tn=>{ const ns=(r.lamps||[]).filter(p=>(p.lampTypes||[]).includes(tn)).map(p=>esc(p.name));
@@ -1546,7 +1548,8 @@ function formHTML(r){
     : isDouR ? (r.dou||[]).map(p=>`<span class="sp"><b>${esc(p.name)}</b> ${t(`${(p.dou||[]).length}斗`,`× ${(p.dou||[]).length}`)}</span>`).join("") + `<span class="sp sptotal">${t(`共 ${(r.dou||[]).reduce((a,p)=>a+(p.dou||[]).length,0)} 斗`,`${(r.dou||[]).reduce((a,p)=>a+(p.dou||[]).length,0)} in total`)}</span>`
     : isKuR && kuFixed(r.kuPrice) ? (r.ku||[]).map(p=>`<span class="sp"><b>${esc(p.name)}</b></span>`).join("") + `<span class="sp sptotal">${t(`共 ${(r.ku||[]).length} 位`,`${(r.ku||[]).length} in total`)}</span>`
     : isKuR ? (r.ku||[]).map(p=>`<span class="sp"><b>${esc(p.name)}</b> ${p.bundles==null?t("待擲杯","not cast"):t(`${p.bundles}捆`,`${p.bundles} bundles`)}</span>`).join("")
-    : chargeLinesOf(r).map(([a,b])=>`<span class="sp">${a}　${money(b)}</span>`).join("");
+    : chargeLinesOf(r).map(([a,b])=>`<span class="sp">${a}　${money(b)}</span>`).join(""))
+    + FEES(r).map(x=>`<span class="sp${isLamp?" spline full":""}">${esc(x.name)}　${money(x.amount)}</span>`).join("");
   // 收執聯在信眾手上：QR code 連到查詢頁（帶好報名編號，信眾再輸入電話），不帶到後台
   const lookupLink = `${CONFIG.siteUrl}/?lookup=${encodeURIComponent(r.ref)}${EN()?"&lang=en":""}`;
   const stub = `<div class="stubwrap"><div class="cut">✂ ${t("沿虛線剪下，下半部為收執聯","Cut here — the bottom part is your receipt")}</div>

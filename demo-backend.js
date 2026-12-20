@@ -222,6 +222,10 @@ function canWaive_(u) {
   return (u.role === "deputy" && P.deputyWaive) || (u.role === "finance" && P.financeWaive);
 }
 const waiveAmt_ = d => r2_(d && d.waive && Number(d.waive.amount) || 0);
+// 另收款項（義工在後台加，例：大蓮花一對 $208）：加在原價上面，應繳＝原價＋另收－減免
+const feesOf_ = d => (d && Array.isArray(d.fees) ? d.fees : []);
+const feeAmt_ = d => r2_(feesOf_(d).reduce((a, x) => a + (Number(x.amount) || 0), 0));
+const grossOf_ = d => r2_((Number(d && d.totals && d.totals.all) || 0) + feeAmt_(d));   // 原價＋另收
 const canSettings_ = u => ["admin", "owner", "deputy", "web"].includes(u.role);
 const canAccounts_ = u => ["admin", "owner", "deputy", "web"].includes(u.role);
 const canAssignRoles_ = u => ["admin", "owner", "deputy"].includes(u.role);
@@ -330,6 +334,8 @@ function doPost(e) {
       case "editContact":  return out_(editContact_(me, body.ref, body.contact));
       case "editPerson":   return out_(editPerson_(me, body.ref, body.coll, body.pid, body.person));
       case "setWaive":     return out_(setWaive_(me, body.ref, body.amount, body.reason));
+      case "addFee":       return out_(addFee_(me, body.ref, body.name, body.amount));
+      case "removeFee":    return out_(removeFee_(me, body.ref, body.id));
       case "editPay":      return out_(editPay_(me, body.ref, body));
       case "setBundles":   return out_(setBundles_(me, body.ref, body.pid, body.bundles));
       case "setCheckNote": if (!canMoney_(me)) return out_({ ok: false, error: "auth" });
@@ -398,7 +404,7 @@ function submit_(d) {
   // 活動日期：同一個項目的不同場次（例：天赦日一年好幾次、地母每年一次）用日期分開；以送出當時後台設定的日期為準
   if (d.form === "lamp") delete d.eventDate;
   else d.eventDate = String(((st.events.find(x => x.id === d.eventId) || {}).start) || "");
-  delete d.waive;   // 減免只能在後台設定
+  delete d.waive; delete d.fees;   // 減免、另收款項只能在後台設定
   d.ref = ref; d.paid = false; d.cancelled = false; d.submittedAt = new Date().toISOString();
   const evName = d.form === "lamp" ? "點燈" : ((st.events.find(x => x.id === d.eventId) || {}).name || d.formTitle || "法會");
   sh.appendRow([ref, new Date(), FORM_ZH[d.form] || "法會", evName, d.contact.name || "", d.contact.phone || "", d.contact.address || "",
@@ -668,7 +674,7 @@ function readRecord_(r) {
   pays.forEach(p => { p.amount = payAmt_(p); });
   d.payments = pays;
   d.received = r2_(pays.reduce((a, p) => a + p.amount, 0));
-  d.due = r2_((Number(d.totals && d.totals.all != null ? d.totals.all : r[C.total - 1]) || 0) - waiveAmt_(d));   // 應繳＝原價減掉減免
+  d.due = r2_((d.totals && d.totals.all != null ? grossOf_(d) : Number(r[C.total - 1]) || 0) - waiveAmt_(d));   // 應繳＝原價＋另收－減免
   d.balance = r2_(d.due - d.received);
   if (pays.length) {   // 給舊畫面用的合計：付款方式、支票（第一張）、現金和支票各付多少、最後一次收款
     const ck = pays.filter(isCkPay_), c0 = ck[0] || {}, last = pays[pays.length - 1];
@@ -696,7 +702,7 @@ function findRow_(ref) {
 // 把修改後的報名內容寫回（繳費、取消、收款紀錄另外處理）
 function writeData_(f, d) {
   const keep = {}; ["paid", "paidAt", "paidBy", "paidById", "payLog", "cancelled", "payMethod", "checkName", "checkNo", "checkPart", "cashPart", "checkAmt", "checkNote", "payments", "received", "due", "balance", "cardAt", "cardBy"].forEach(k => { keep[k] = d[k]; delete d[k]; });
-  f.sh.getRange(f.row, C.name, 1, 4).setValues([[d.contact.name || "", d.contact.phone || "", d.contact.address || "", d.totals.all]]);
+  f.sh.getRange(f.row, C.name, 1, 4).setValues([[d.contact.name || "", d.contact.phone || "", d.contact.address || "", grossOf_(d)]]);
   f.sh.getRange(f.row, C.note).setValue(d.note || "");
   f.sh.getRange(f.row, C.json).setValue(JSON.stringify(d));
   f.sh.getRange(f.row, C.seats).setValue(seatText_(d));
@@ -745,6 +751,7 @@ function publicRecord_(d) {
   delete o.payLog; delete o.clientId; delete o.paidBy; delete o.paidById; delete o.cardBy; delete o.checkName; delete o.checkNo; delete o.checkNote;
   if (o.payments) o.payments = o.payments.map(p => ({ id: p.id, at: p.at, amount: p.amount }));
   if (o.waive) o.waive = { amount: o.waive.amount };   // 信眾只看到減免多少，不看原因和誰核准
+  if (o.fees) o.fees = o.fees.map(x => ({ name: x.name, amount: x.amount }));   // 另收款項：只給名稱和金額
   return o;
 }
 
@@ -929,12 +936,12 @@ function update_(b) {
   d.form = old.form; d.mods = old.mods || (old.form === "fahui" ? fahuiMods_(old.fahuiPrice) : undefined); d.kuPrice = old.kuPrice; d.lampPrice = old.lampPrice; d.fahuiPrice = old.fahuiPrice; d.douPrice = old.douPrice;
   cleanData_(d);
   // 不能改的欄位沿用原本的
-  ["ref", "form", "eventId", "eventDate", "formTitle", "submittedAt", "clientId", "lang", "lampYear", "addTo", "kuPrice", "lampPrice", "fahuiPrice", "douPrice", "waive"].forEach(k => { d[k] = old[k]; });
+  ["ref", "form", "eventId", "eventDate", "formTitle", "submittedAt", "clientId", "lang", "lampYear", "addTo", "kuPrice", "lampPrice", "fahuiPrice", "douPrice", "waive", "fees"].forEach(k => { if (old[k] !== undefined) d[k] = old[k]; else delete d[k]; });
   if (b.data.lang) d.lang = b.data.lang;
   d.updatedAt = new Date().toISOString();
   d.totals = calcTotals_(d);
   if (d.form === "lamp") { applyAges_(d, recYear_(d)); assignSeats_(d, usedSeats_(old.ref, recYear_(d)), old); }
-  Object.assign(d, { paid: old.paid, paidAt: old.paidAt, paidBy: old.paidBy, payLog: old.payLog, cancelled: old.cancelled, payments: [], received: 0, due: r2_(d.totals.all - waiveAmt_(d)), balance: r2_(d.totals.all - waiveAmt_(d)) });
+  Object.assign(d, { paid: old.paid, paidAt: old.paidAt, paidBy: old.paidBy, payLog: old.payLog, cancelled: old.cancelled, payments: [], received: 0, due: r2_(grossOf_(d) - waiveAmt_(d)), balance: r2_(grossOf_(d) - waiveAmt_(d)) });
   writeData_(f, d);
   const changes = editDiff_(old, d);
   addLog_(f, { action: "edit", by: "信眾", at: d.updatedAt, amount: d.totals.all, changes: changes });
@@ -1035,7 +1042,7 @@ function payHead_(sh) {
 }
 // 寫回收款明細，順便更新已繳清、收款時間、經手人（最後一次）、付款方式等合計欄
 function writePays_(f, pays) {
-  const due = Number(f.rec.totals ? f.rec.totals.all : f.sh.getRange(f.row, C.total).getValue()) || 0, net = r2_(due - waiveAmt_(f.rec));
+  const due = f.rec.totals ? grossOf_(f.rec) : Number(f.sh.getRange(f.row, C.total).getValue()) || 0, net = r2_(due - waiveAmt_(f.rec));   // 原價＋另收
   pays = pays.map(p => { const o = Object.assign({}, p); delete o.amount; return o; });
   const recv = r2_(pays.reduce((a, p) => a + payAmt_(p), 0)), full = (pays.length > 0 || waiveAmt_(f.rec) > 0) && recv >= net;
   const last = pays[pays.length - 1] || {}, ck = pays.filter(isCkPay_), c0 = ck[0] || {};
@@ -1251,7 +1258,7 @@ function setWaive_(me, ref, amount, reason) {
   const d = f.rec;
   if (d.cancelled) return { ok: false, error: "cancelled" };
   amount = r2_(amount); reason = String(reason || "").replace(/\s+/g, " ").trim().slice(0, 100);
-  const total = Number(d.totals && d.totals.all) || 0, old = waiveAmt_(d), oldReason = d.waive ? d.waive.reason || "" : "";
+  const total = grossOf_(d), old = waiveAmt_(d), oldReason = d.waive ? d.waive.reason || "" : "";
   if (!(amount >= 0)) return { ok: false, error: "amount" };
   if (amount > 0 && !reason) return { ok: false, error: "reason" };
   if (amount > r2_(total - d.received)) return { ok: false, error: "over" };   // 不能減免到比已經收的還少
@@ -1262,6 +1269,41 @@ function setWaive_(me, ref, amount, reason) {
   f.rec.waive = d.waive;
   writePays_(f, d.payments || []);
   addLog_(f, { action: "waive", by: me.name, byId: me.id, at: now, amount: amount, from: old, reason: amount > 0 ? reason : oldReason });
+  return { ok: true, record: recordAt_(me, f) };
+}
+// 另收款項：報名以外在堂裡另外買的（例：大蓮花一對）。誰都可以加；刪除限自己加的，或管錢的人
+function addFee_(me, ref, name, amount) {
+  const f = findRow_(ref);
+  if (!f) return { ok: false, error: "not-found" };
+  const d = f.rec;
+  if (d.cancelled) return { ok: false, error: "cancelled" };
+  name = String(name || "").replace(/\s+/g, " ").trim().slice(0, 60); amount = r2_(amount);
+  if (!name) return { ok: false, error: "name" };
+  if (!(amount > 0 && amount <= 100000)) return { ok: false, error: "amount" };
+  const fees = feesOf_(d).slice(), now = new Date().toISOString();
+  const id = String(fees.reduce((m, x) => Math.max(m, Number(x.id) || 0), 0) + 1);
+  fees.push({ id: id, name: name, amount: amount, by: me.name, byId: me.id, at: now });
+  d.fees = fees;
+  writeData_(f, d);
+  f.rec.fees = d.fees;
+  writePays_(f, d.payments || []);
+  addLog_(f, { action: "fee", by: me.name, byId: me.id, at: now, name: name, amount: amount });
+  return { ok: true, record: recordAt_(me, f) };
+}
+function removeFee_(me, ref, id) {
+  const f = findRow_(ref);
+  if (!f) return { ok: false, error: "not-found" };
+  const d = f.rec, fees = feesOf_(d), x = fees.find(y => y.id === String(id));
+  if (!x) return { ok: false, error: "not-found" };
+  if (!canMoney_(me) && x.byId !== me.id) return { ok: false, error: "not-mine" };
+  const left = fees.filter(y => y !== x);
+  if (r2_(d.received) > r2_(grossOf_(d) - x.amount - waiveAmt_(d))) return { ok: false, error: "over" };   // 刪掉後收的錢會比應繳多：先撤銷或修改收款
+  const now = new Date().toISOString();
+  if (left.length) d.fees = left; else delete d.fees;
+  writeData_(f, d);
+  f.rec.fees = d.fees;
+  writePays_(f, d.payments || []);
+  addLog_(f, { action: "unfee", by: me.name, byId: me.id, at: now, name: x.name, amount: x.amount });
   return { ok: true, record: recordAt_(me, f) };
 }
 function setCard_(me, ref, given) {
@@ -1586,8 +1628,8 @@ function sheet_(name) {
 // 同一次呼叫裡帳號、設定只讀一次（MEMO_），也暫存在快取裡 5 分鐘（寫入時清掉）
 let T0_ = 0, MEMO_ = {};
 // 後端版本號：每次改 Code.gs 就改這裡（日期＋當天第幾版）。後台和報名頁最下面會顯示
-const BACKEND_VERSION = "20261217v1";
-const FEATURES_ = ["payMethod", "roles", "handover", "partPay", "huanku", "lidou", "editContact", "waive", "editPerson", "hoTo", "claim"];
+const BACKEND_VERSION = "20261219v1";
+const FEATURES_ = ["payMethod", "roles", "handover", "partPay", "huanku", "lidou", "editContact", "waive", "editPerson", "hoTo", "claim", "fee"];
 const CACHE_TTL_ = 300;
 function cacheGet_(k) { try { const v = CacheService.getScriptCache().get(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
 function cachePut_(k, v) { try { const s = JSON.stringify(v); if (s.length < 90000) CacheService.getScriptCache().put(k, s, CACHE_TTL_); } catch (e) {} }

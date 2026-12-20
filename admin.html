@@ -923,6 +923,8 @@ const API = {
   async editContact(ref, contact){ return okOrThrow(await apiPost({action:"editContact", ...auth(), ref, contact})).record; },
   async editPerson(ref, coll, pid, person){ return okOrThrow(await apiPost({action:"editPerson", ...auth(), ref, coll, pid, person})).record; },
   async setWaive(ref, amount, reason){ return okOrThrow(await apiPost({action:"setWaive", ...auth(), ref, amount, reason})).record; },
+  async addFee(ref, name, amount){ return okOrThrow(await apiPost({action:"addFee", ...auth(), ref, name, amount})).record; },
+  async removeFee(ref, id){ return okOrThrow(await apiPost({action:"removeFee", ...auth(), ref, id})).record; },
   async setCancelled(ref, cancelled){ return okOrThrow(await apiPost({action:"setCancelled", ...auth(), ref, cancelled})).record; },
   async assignSeats(ref){ return okOrThrow(await apiPost({action:"assignSeats", ...auth(), ref})).record; },
   async users(){ return (await apiGet({action:"users"})).users; },   // 登入名單：只有名字，不含 PIN、Email
@@ -947,7 +949,12 @@ const paysOf = r => r.payments || [];
 const recvOf = r => r.received ?? (r.paid ? (r.totals?.all||0) : 0);
 const balOf = r => r.balance ?? (r.paid ? 0 : (r.totals?.all||0));
 const waiveOf = r => +(r.waive&&r.waive.amount)||0;                 // 減免多少
-const dueOf = r => r.due ?? ((r.totals?.all||0) - waiveOf(r));       // 應繳（原價－減免）
+const feesOf = r => Array.isArray(r.fees) ? r.fees : [];                 // 另收款項（例：大蓮花一對）
+const feeOf = r => feesOf(r).reduce((a,x)=>a+(+x.amount||0),0);
+const grossOf = r => (r.totals?.all||0) + feeOf(r);                     // 原價＋另收
+const dueOf = r => r.due ?? (grossOf(r) - waiveOf(r));                 // 應繳（原價＋另收－減免）
+const canFeeUI = () => FEAT.includes("fee");
+const canDelFee = x => canMoney() || x.byId===sess()?.uid;
 const canWaiveUI = () => { if(!FEAT.includes("waive")) return false; const r=myRole(); if(r==="admin"||r==="owner") return true; const P=polOf(); return (r==="deputy"&&P.deputyWaive)||(r==="finance"&&P.financeWaive); };
 const isCkP = p => !!(p && p.checkNo);
 const kuFixed = r => r.kuPrice?.mode==="fixed";
@@ -1057,7 +1064,7 @@ let LOADING = false;   // 登入後第一次讀報名名單時
 let BOOT = null;      // 登入時一起帶回來的設定和名單
 let SETTINGS = { lamp:{status:"open"}, events: CONFIG.events.map(e=>({...e})) };
 // 網頁版本號：每次推網頁就改這裡（日期＋當天第幾版）；NEED_BACKEND＝這版網頁需要的後端版本（舊的會提醒更新 Code.gs）
-const WEB_VERSION = "20261217v1", NEED_BACKEND = "20261206v4";
+const WEB_VERSION = "20261219v1", NEED_BACKEND = "20261219v1";
 // 版本比大小：20261206v3 → 日期、第幾版分開比
 const verKey = v => { const m=String(v||"").match(/^(\d{8})v(\d+)$/); return m ? +m[1]*1000 + +m[2] : 0; };
 const verLine = () => { const b=(SETTINGS&&SETTINGS.backendVersion)||""; return t(`網頁 ${WEB_VERSION}｜後端 ${b||"未更新"}`,`Web ${WEB_VERSION} | Backend ${b||"not updated"}`); };
@@ -1133,7 +1140,7 @@ const payText = r => !("payMethod" in r) ? "" : r.payMethod==="mix" ? `${t("支�
   : r.payMethod==="check" ? `${t("支票","Check")} #${r.checkNo||""}${r.checkName?"・"+r.checkName:""}` : t("現金","Cash");
 const payPText = p => p.hidden ? t("（別人經手）","(handled by someone else)") : isCkP(p) ? `${t("支票","Check")} #${p.checkNo||""}${p.checkName?"・"+p.checkName:""} ${money(p.checkPart)}${p.cash>0?`＋${t("現金","cash")} ${money(p.cash)}`:""}` : `${t("現金","Cash")} ${money(p.cash)}`;
 const ckSame = (a,b) => String(a||"").replace(/\s+/g,"").toLowerCase()===String(b||"").replace(/\s+/g,"").toLowerCase();
-const LOG_TEXT = l => l.action==="waive" ? (l.amount>0 ? t(`減免 ${money(l.amount)}${l.from?`（原本 ${money(l.from)}）`:""}：${l.reason||""}`,`Waived ${money(l.amount)}${l.from?` (was ${money(l.from)})`:""}: ${l.reason||""}`) : t(`取消減免（原本 ${money(l.from)}）`,`Waiver removed (was ${money(l.from)})`))
+const LOG_TEXT = l => l.action==="fee" ? t(`另收 ${l.name||""} ${money(l.amount)}`,`Extra: ${l.name||""} ${money(l.amount)}`) : l.action==="unfee" ? t(`刪除另收 ${l.name||""} ${money(l.amount)}`,`Extra removed: ${l.name||""} ${money(l.amount)}`) : l.action==="waive" ? (l.amount>0 ? t(`減免 ${money(l.amount)}${l.from?`（原本 ${money(l.from)}）`:""}：${l.reason||""}`,`Waived ${money(l.amount)}${l.from?` (was ${money(l.from)})`:""}: ${l.reason||""}`) : t(`取消減免（原本 ${money(l.from)}）`,`Waiver removed (was ${money(l.from)})`))
   : l.action==="person" ? t(`修改 ${l.name}：`,`Edited ${l.name}: `)+(l.fields||[]).map(k=>`${({name:t("姓名","name"),gender:t("性別","gender"),birth:t("生日","birthday"),address:t("住址","address")})[k]||k} ${l.from&&l.from[k]||t("（空白）","(blank)")} → ${l.to&&l.to[k]||t("（空白）","(blank)")}`).join(t("；","; "))
   : l.action==="bundles" ? t(`${l.name} 捆數：${l.from==null?"待擲杯":l.from} → ${l.to==null?"待擲杯":l.to}（應繳 ${money(l.amount)}）`,`${l.name} bundles: ${l.from==null?"not cast":l.from} → ${l.to==null?"not cast":l.to} (due ${money(l.amount)})`)
   : l.action==="paid" && l.full===false ? t(`收款 ${money(l.amount)}（部分，${l.method==="check"||l.method==="mix"?`支票 #${l.checkNo}・${l.checkName}${l.method==="mix"?`＋現金 ${money(l.cashPart)}`:""}`:"現金"}${l.byCode?"，憑核對碼":""}）`,`Received ${money(l.amount)} (partial${l.method==="check"||l.method==="mix"?`, check #${l.checkNo} from ${l.checkName}`:", cash"}${l.byCode?", with receipt code":""})`)
@@ -1175,9 +1182,12 @@ function cardHTML(r, m){
   const IT = recItems(r);
   const mealSec = IT.length ? `<div class="sec${isExtraItem(F.item)||F.item==="all"||LAMP_TYPES.includes(F.item)?"":" dim"}"><h3>${esc(itemsTitleOf(r))}</h3>${IT.map(x=>`
       <div class="person${isExtraItem(F.item)&&F.item!==x.item?" dim":""}"><span class="nm">${esc(x.item)}${x.name?`・${hl(x.name,q)}`:""}</span><span class="info">${x.qty!=null?`× ${x.qty}・`:""}${money(x.amount)}</span></div>`).join("")}</div>` : "";
-  const total = r.totals ? r.totals.all : null;
+  const total = r.totals ? grossOf(r) : null;   // 原價＋另收
+  const feeEd = confirming && confirming.ref===r.ref && confirming.kind==="fee";
+  const feeSec = feesOf(r).length||feeEd ? `<div class="sec"><h3>${t("另收款項","Extra items")}</h3>${feesOf(r).map(x=>`
+      <div class="person"><span class="nm">${esc(x.name)}</span><span class="info">${money(x.amount)}${x.by?`・${t("經手：","by ")}${esc(x.by)}`:""}${!void_&&!(confirming&&confirming.ref===r.ref)&&canDelFee(x)?` <button class="linkbtn" data-fdel="${esc(x.id)}" data-ref="${esc(r.ref)}" type="button">${t("刪除","Remove")}</button>`:""}</span></div>`).join("")}${feeEd?feeForm(r):""}</div>` : "";
   let action;
-  if(confirming && confirming.ref===r.ref && (confirming.kind==="contact"||confirming.kind==="waive"||confirming.kind==="person")) action="";
+  if(confirming && confirming.ref===r.ref && (confirming.kind==="contact"||confirming.kind==="waive"||confirming.kind==="person"||confirming.kind==="fee")) action="";
   else if(confirming && confirming.ref===r.ref){
     const k=confirming.kind;
     const who = esc(sess()?.name||"");
@@ -1219,6 +1229,7 @@ function cardHTML(r, m){
     ].filter(Boolean);
   const tools = `<div class="tools">
       ${printTop?"":`<a class="linkbtn" href="${printURL(r)}" target="_blank" rel="noopener">${t("列印報名表","Print form")}</a>`}
+      ${canFeeUI()&&!void_&&!(confirming&&confirming.ref===r.ref)?`<button class="linkbtn" data-ask="fee" data-ref="${esc(r.ref)}" type="button">${t("另收款項","Add extra item")}</button>`:""}
       ${FEAT.includes("editContact")&&["admin","owner","deputy","finance"].includes(myRole())&&!(confirming&&confirming.ref===r.ref)?`<button class="linkbtn" data-ask="contact" data-ref="${esc(r.ref)}" type="button">${t("修改聯絡人","Edit contact")}</button>`:""}
       ${more.length?`<details class="more"><summary>${t("更多","More")}</summary><div class="morebox">${more.join("")}</div></details>`:""}
     </div>`;
@@ -1236,8 +1247,8 @@ function cardHTML(r, m){
     ${confirming&&confirming.ref===r.ref&&confirming.kind==="waive" ? waiveForm(r) : ""}
     ${confirming&&confirming.ref===r.ref&&confirming.kind==="contact" ? contactForm(r) : `<div class="contact"><span>${t("聯絡人","Contact")} <b>${hl(r.contact.name,q)}</b></span><span class="phone">${esc(r.contact.phone)}</span>${r.contact.address?`<span class="addr">${esc(r.contact.address)}</span>`:""}</div>`}
     ${oweHTML(r)}
-    ${lampSec}${kuSec}${douSec}${soulSec}${mealSec}
-    <div class="foot"><span class="amt"><small>${kuPendN(r)?t("目前應繳","Due so far"):t("應繳","Amount due")}</small>${money(waiveOf(r)?dueOf(r):total)}${canWaiveUI()&&!r.cancelled&&(balOf(r)>0||waiveOf(r))&&!(confirming&&confirming.ref===r.ref)?`<button class="linkbtn wvlink" data-ask="waive" data-ref="${esc(r.ref)}" type="button">${waiveOf(r)?t("修改減免","Edit waiver"):t("減免","Waive")}</button>`:""}${waiveOf(r)?`<small class="partamt">${t(`原價 ${money(total)}・減免 ${money(waiveOf(r))}`,`full ${money(total)} · waived ${money(waiveOf(r))}`)}${r.waive.reason?`（${esc(r.waive.reason)}）`:""}</small>`:""}${part?`<small class="partamt">${t(`已收 ${money(recvOf(r))}・還差 <b>${money(balOf(r))}</b>`,`paid ${money(recvOf(r))} · <b>${money(balOf(r))}</b> due`)}</small>`:""}${balOf(r)<0&&!void_?`<small class="partamt">${t(`多收 ${money(-balOf(r))}`,`overpaid ${money(-balOf(r))}`)}</small>`:""}</span>${action}${tools}</div>
+    ${lampSec}${kuSec}${douSec}${soulSec}${mealSec}${feeSec}
+    <div class="foot"><span class="amt"><small>${kuPendN(r)?t("目前應繳","Due so far"):t("應繳","Amount due")}</small>${money(waiveOf(r)?dueOf(r):total)}${canWaiveUI()&&!r.cancelled&&(balOf(r)>0||waiveOf(r))&&!(confirming&&confirming.ref===r.ref)?`<button class="linkbtn wvlink" data-ask="waive" data-ref="${esc(r.ref)}" type="button">${waiveOf(r)?t("修改減免","Edit waiver"):t("減免","Waive")}</button>`:""}${waiveOf(r)?`<small class="partamt">${t(`${feeOf(r)?"原價＋另收":"原價"} ${money(total)}・減免 ${money(waiveOf(r))}`,`full ${money(total)} · waived ${money(waiveOf(r))}`)}${r.waive.reason?`（${esc(r.waive.reason)}）`:""}</small>`:""}${part?`<small class="partamt">${t(`已收 ${money(recvOf(r))}・還差 <b>${money(balOf(r))}</b>`,`paid ${money(recvOf(r))} · <b>${money(balOf(r))}</b> due`)}</small>`:""}${balOf(r)<0&&!void_?`<small class="partamt">${t(`多收 ${money(-balOf(r))}`,`overpaid ${money(-balOf(r))}`)}</small>`:""}</span>${action}${tools}</div>
     ${payList}
     ${(r.payLog||[]).length?`<details class="log"><summary>${t("處理紀錄","History")}${t(`（${r.payLog.length}）`,` (${r.payLog.length})`)}</summary><ul>${r.payLog.map(l=>`<li>${fmtDate(l.at)}　${esc(l.by)}　${esc(LOG_TEXT(l))}</li>`).join("")}</ul></details>`:""}
   </article>`;
@@ -1340,6 +1351,13 @@ $("list").addEventListener("click", async e=>{
     try{ const rec=await API.setBundles(ref, pid, pend?null:+v); Object.assign(ROWS.find(x=>x.ref===ref), rec); KUED=null; render(); }
     catch(err){ ks.disabled=false; $("kuMsg").textContent=t("沒有存好，請再按一次。","Not saved. Please try again."); }
     return; }
+  const fdel=e.target.closest("[data-fdel]");
+  if(fdel){ const ref=fdel.dataset.ref, r=ROWS.find(x=>x.ref===ref), x=r&&feesOf(r).find(y=>y.id===fdel.dataset.fdel); if(!x) return;
+    if(!confirm(t(`刪除另收款項「${x.name}」${money(x.amount)}？`,`Remove "${x.name}" ${money(x.amount)}?`))) return;
+    fdel.disabled=true;
+    try{ const rec=await API.removeFee(ref, x.id); const rr=ROWS.find(y=>y.ref===ref); Object.assign(rr, rec); if(!rec.fees) delete rr.fees; render(); }
+    catch(err){ fdel.disabled=false; alert(err.message==="over"?t("刪掉以後已收的錢會比應繳多，請先撤銷或修改收款。","Removing it would leave more paid than due. Remove or edit a payment first."):err.message==="not-mine"?t("只能刪自己加的，請找財務或堂主。","You can only remove items you added. Ask finance or the temple head."):t("沒有存好，請再按一次。","Not saved. Please try again.")); }
+    return; }
   const ask=e.target.closest("[data-ask]"); if(ask){ confirming={ref:ask.dataset.ref, kind:ask.dataset.ask, method:"cash", payId:ask.dataset.pay||null, coll:ask.dataset.coll||null, pid:ask.dataset.pid||null}; KUED=null;
     // 修改收款：帶入原本的付款資料
     if(ask.dataset.ask==="editpay"){ const r=ROWS.find(x=>x.ref===ask.dataset.ref), p=r&&paysOf(r).find(x=>x.id===ask.dataset.pay);
@@ -1361,6 +1379,13 @@ $("list").addEventListener("click", async e=>{
   const d=e.target.closest("[data-do]");
   if(!seat && !d) return;
   if(d && d.dataset.do==="back"){ confirming=null; render(); return; }
+  if(d && d.dataset.do==="fee"){ const ref=d.dataset.ref, msg=$("feMsg"), nm=($("feName")?.value||"").trim(), amt=Number(($("feAmt")?.value||"").replace(/[$,\s]/g,""));
+    if(!nm){ msg.innerHTML=`<b class="unp">${t("請填名稱。","Enter the item.")}</b>`; $("feName").focus(); return; }
+    if(!(amt>0)){ msg.innerHTML=`<b class="unp">${t("請填金額。","Enter the amount.")}</b>`; $("feAmt").focus(); return; }
+    d.disabled=true;
+    try{ const rec=await API.addFee(ref, nm, amt); Object.assign(ROWS.find(x=>x.ref===ref), rec); confirming=null; render(); }
+    catch(err){ d.disabled=false; msg.innerHTML=`<b class="unp">${err.message==="cancelled"?t("這份報名已取消。","This registration is cancelled."):t("沒有存好，請再按一次。","Not saved. Please try again.")}</b>`; }
+    return; }
   if(d && (d.dataset.do==="waive"||d.dataset.do==="unwaive")){ const ref=d.dataset.ref, msg=$("wvMsg"), un=d.dataset.do==="unwaive";
     const amt=un?0:Number(($("wvAmt")?.value||"").replace(/[$,\s]/g,"")), why=un?"":($("wvWhy")?.value||"").trim();
     if(!un && !(amt>0)){ msg.innerHTML=`<b class="unp">${t("請填減免金額。","Enter the amount.")}</b>`; return; }
@@ -1425,14 +1450,23 @@ $("list").addEventListener("click", async e=>{
 });
 
 // 減免：少收的錢（例：堂主同意免收）。原價不變，應繳＝原價－減免
-function waiveForm(r){ const w=r.waive||{}, max=(r.totals?.all||0)-recvOf(r);
+function waiveForm(r){ const w=r.waive||{}, max=grossOf(r)-recvOf(r);
   return `<div class="ctedit"><h3>${t("減免","Waive")}</h3>
-    <p class="hint">${t(`原價 ${money(r.totals?.all||0)}，已收 ${money(recvOf(r))}。最多可減免 ${money(max)}。`,`Full amount ${money(r.totals?.all||0)}, received ${money(recvOf(r))}. Up to ${money(max)} can be waived.`)}</p>
+    <p class="hint">${t(`${feeOf(r)?"原價＋另收":"原價"} ${money(grossOf(r))}，已收 ${money(recvOf(r))}。最多可減免 ${money(max)}。`,`Full amount ${money(grossOf(r))}, received ${money(recvOf(r))}. Up to ${money(max)} can be waived.`)}</p>
     <label>${t("減免金額","Amount waived")}<input id="wvAmt" value="${esc(w.amount||"")}" inputmode="decimal" autocomplete="off"></label>
     <label>${t("原因","Reason")}<input id="wvWhy" value="${esc(w.reason||"")}" placeholder="${t("例：堂主同意免收","e.g. approved by the temple head")}" autocomplete="off"></label>
     <span class="cmsg" id="wvMsg"></span>
     <div class="ctbtns"><button class="btn primary small" data-do="waive" data-ref="${esc(r.ref)}" type="button">${t("儲存","Save")}</button>
     ${w.amount?`<button class="btn ghost small" data-do="unwaive" data-ref="${esc(r.ref)}" type="button">${t("取消減免","Remove waiver")}</button>`:""}
+    <button class="btn ghost small" data-do="back" type="button">${t("返回","Back")}</button></div></div>`; }
+
+// 另收款項：報名以外在堂裡另外買的（例：大蓮花一對），加在應繳上，收現金或支票都一起收
+function feeForm(r){
+  return `<div class="ctedit"><p class="hint">${t("報名以外另外買的（例：大蓮花一對），會加到這份的應繳金額，報名表和收執聯都會印出來。","Something bought besides the registration (e.g. a pair of large lotuses). It's added to the amount due and printed on the form and receipt.")}</p>
+    <label>${t("名稱","Item")}<input id="feName" value="" placeholder="${t("例：大蓮花一對","e.g. Pair of large lotuses")}" autocomplete="off" maxlength="60"></label>
+    <label>${t("金額","Amount")}<input id="feAmt" value="" inputmode="decimal" autocomplete="off"></label>
+    <span class="cmsg" id="feMsg"></span>
+    <div class="ctbtns"><button class="btn primary small" data-do="fee" data-ref="${esc(r.ref)}" type="button">${t("加上","Add")}</button>
     <button class="btn ghost small" data-do="back" type="button">${t("返回","Back")}</button></div></div>`; }
 
 // 修改名單裡的一位（管理員、堂主）：姓名、性別、生日、住址。收過錢也可以改；金額、燈號不變
@@ -2514,7 +2548,7 @@ function sheetHuanku(rs){
   const rows=[];
   const FX = rs.length && rs.every(kuFixed), WV = rs.some(r=>waiveOf(r));   // 有減免才多一欄
   const kuPart = r => { const pr=r.kuPrice||{bundle:8,lotus:80}; return (r.ku||[]).reduce((a,p)=>a+(kuFixed(r)?pr.each:(p.bundles||0)*pr.bundle+pr.lotus),0); };
-  const oth = r => Math.max(0, (r.totals?.all||0) - kuPart(r)), OX = rs.some(r=>oth(r)>0);   // 另外報的（超渡牌位、品項…）：寫在每份的第一位
+  const oth = r => Math.max(0, (r.totals?.all||0) - kuPart(r)) + feeOf(r), OX = rs.some(r=>oth(r)>0);   // 另外報的（超渡牌位、品項…）：寫在每份的第一位
   let sumO=0; rs.forEach(r=>sumO+=oth(r));
   // 每一位都寫住址、電話、報名編號（跟點燈名冊一樣，沒另外填住址的就是聯絡人的住址）；已收、未收是整份的，寫在第一位；份與份之間畫線
   // 一人一列，可以依報名編號（一家人排一起）或依生肖排；已收、未收是整份的，寫在這份報名第一次出現的那一列
@@ -2556,9 +2590,17 @@ function sheetMoney(rs){
   const ckCell = (a,n) => n ? `${money(a)}<small>${t(`（${n} 張）`,` (${n})`)}</small>` : "—";
   const byRows = Object.entries(by).sort((a,b)=>(b[1].cash+b[1].ck)-(a[1].cash+a[1].ck)).map(([k,v])=>[[esc(k),"nm"],[v.n+t(" 次",""),"num"],[money(v.cash),"num"],[ckCell(v.ck,v.nck),"num"],[money(v.cash+v.ck),"num"]]);
   const cashSum = pDay.reduce((s,x)=>s+cashOfP(x),0), ckSum = checks.reduce((s,c)=>s+c.amount,0), cks = checks;
-  const unused = checks.reduce((s,c)=>s+Math.max(0,c.left),0);
-  const recvTxt = t(`<span>實際收到：現金 <b>${money(cashSum)}</b>＋支票 <b>${money(ckSum)}</b>（${cks.length} 張）＝<b>${money(cashSum+ckSum)}</b></span>${unused?`<span>＝報名費 <b>${money(cashSum+ckSum-unused)}</b>＋其他收入 <b>${money(unused)}</b></span>`:""}`,
-    `<span>Actually received: cash <b>${money(cashSum)}</b> + checks <b>${money(ckSum)}</b> (${cks.length}) = <b>${money(cashSum+ckSum)}</b></span>${unused?`<span>= registration fees <b>${money(cashSum+ckSum-unused)}</b> + other income <b>${money(unused)}</b></span>`:""}`);
+  const ckLeftSum = checks.reduce((s,c)=>s+Math.max(0,c.left),0);
+  // 另收款項：繳清的才算收到（算在繳清那天）；跟支票多開的錢一起算「其他收入」
+  const feeRs = rs.filter(r=>feeOf(r) && r.paid && !r.cancelled && pAll.some(x=>x.r===r) && (!R.date || (r.paidAt && ymd(new Date(r.paidAt))===R.date)));
+  const feeIn = feeRs.reduce((s,r)=>s+feeOf(r),0), unused = ckLeftSum + feeIn;
+  const recvTxt = t(`<span>實際收到：現金 <b>${money(cashSum)}</b>＋支票 <b>${money(ckSum)}</b>（${cks.length} 張）＝<b>${money(cashSum+ckSum)}</b></span>${unused?`<span>＝報名費 <b>${money(cashSum+ckSum-unused)}</b>＋其他收入 <b>${money(unused)}</b>${feeIn&&ckLeftSum?`（另收款項 ${money(feeIn)}、支票多開 ${money(ckLeftSum)}）`:feeIn?"（另收款項）":""}</span>`:""}`,
+    `<span>Actually received: cash <b>${money(cashSum)}</b> + checks <b>${money(ckSum)}</b> (${cks.length}) = <b>${money(cashSum+ckSum)}</b></span>${unused?`<span>= registration fees <b>${money(cashSum+ckSum-unused)}</b> + other income <b>${money(unused)}</b>${feeIn&&ckLeftSum?` (extra items ${money(feeIn)}, check overage ${money(ckLeftSum)})`:feeIn?" (extra items)":""}</span>`:""}`);
+  // 另收款項明細
+  const feeAll = rs.filter(r=>feeOf(r) && !r.cancelled && (!R.date || pDay.some(x=>x.r===r)));
+  const fSec = feeAll.length ? `<div class="rsec"><h3>${t("另收款項","Extra items")}<small>${t("報名以外在堂裡另外買的","Bought at the temple besides the registration")}</small></h3>${table([[t("報名編號","Reg. no."),""],t("聯絡人","Contact"),t("項目","Item"),[t("金額","Amount"),"num"],t("狀態","Status")],
+    feeAll.flatMap(r=>feesOf(r).map(x=>[[esc(r.ref),"mono"],[esc(r.contact?.name||""),"nm"],[esc(x.name),""],[money(x.amount),"num"],[r.paid?t("已繳清","Paid"):`<span class="unp">${t("未繳清","Not paid")}</span>`,"nw"]])),
+    `<tfoot><tr><td colspan="3">${t("合計","Total")}</td><td class="num">${money(feeAll.reduce((s,r)=>s+feeOf(r),0))}</td><td></td></tr></tfoot>`)}</div>` : "";
   const byFoot = byRows.length ? `<tfoot><tr><td>${t("合計","Total")}</td><td class="num">${pDay.length}${t(" 次","")}</td><td class="num">${money(cashSum)}</td><td class="num">${ckCell(ckSum,cks.length)}</td><td class="num">${money(cashSum+ckSum)}</td></tr></tfoot>` : "";
   const bySec = `<div class="rsec"><h3>${R.date?t(`${mdText(R.date)} 各經手人收款`,`Received by each volunteer on ${mdText(R.date)}`):t("各經手人收款","Received by each volunteer")}<small>${t("交接時現金和支票請分開核對","Count cash and checks separately at handover")}</small></h3>${table([[t("經手人","Handled by"),""],[t("收款次數","Payments"),"num"],[t("現金","Cash"),"num"],[t("支票","Checks"),"num"],[t("合計","Total"),"num"]], byRows, byFoot)}</div>`;
   const noteBtn = c => canMoney() ? ` <button class="linkbtn cknote" data-cknote="${esc(c.no)}" data-ckname="${esc(c.name)}" data-ckcur="${esc(c.note)}" type="button">${c.note?t("改用途","Edit"):t("註記用途","Set purpose")}</button>` : "";
@@ -2567,7 +2609,7 @@ function sheetMoney(rs){
   checks.forEach((c,ci)=>{
     const f=c.first;
     ckRows.push({cls:"pmt", grp:`<div class="pm"><span>${t("收款","Payment")} #${ci+1}</span><span><small>${t("日期","Date")}</small> ${f.p.at?fmtDate(f.p.at):"—"}</span><span><small>${t("支票戶名","Name on check")}</small> ${esc(c.name||"")}</span><span><small>${t("付款方式","Method")}</small> ${t("支票","Check")} #${esc(c.no||"")}</span><span><small>${t("收款金額","Amount")}</small> ${money(c.amount)}</span><span><small>${t("經手","By")}</small> ${esc(f.p.by||"—")}</span></div>`});
-    c.xs.forEach(x=>ckRows.push([[esc(x.r.ref),"mono"],[esc(x.r.contact?.name||""),"nm"],[x.r.submittedAt?fmtDate(x.r.submittedAt).split(" ")[0]:"","nw"],[money(x.r.totals?.all),"num"],[money(ckOfP(x)),"num"],[money(cashOfP(x)),"num"],[money(Math.max(0,balOf(x.r))),"num"]]));
+    c.xs.forEach(x=>ckRows.push([[esc(x.r.ref),"mono"],[esc(x.r.contact?.name||""),"nm"],[x.r.submittedAt?fmtDate(x.r.submittedAt).split(" ")[0]:"","nw"],[money(grossOf(x.r)),"num"],[money(ckOfP(x)),"num"],[money(cashOfP(x)),"num"],[money(Math.max(0,balOf(x.r))),"num"]]));
     const un=c.left;
     ckRows.push({cls:"pfoot", grp:`<div class="pm"><span>${t("已分配","Applied")} <b>${money(c.used)}</b></span><span>${t("未分配","Unapplied")} <b class="${un>0&&!c.note?"unp":""}">${money(Math.max(0,un))}</b></span>${un>0?`<span>${t("用途：","Purpose: ")}<span class="cknval">${c.note?esc(c.note):`<span class="unp">${t("還沒註記","not set")}</span>`}</span>${noteBtn(c)}</span>`:""}${un<0?`<span class="unp">${t("分配超過支票金額","Applied more than the check amount")} ${money(-un)}</span>`:""}</div>`});
   });
@@ -2575,7 +2617,7 @@ function sheetMoney(rs){
   const others = checks.filter(c=>c.left>0);
   const oSec = others.length ? `<div class="rsec"><h3>${t("其他收入","Other income")}<small>${t("支票比報名費多開的錢","Check amounts beyond registration fees")}</small></h3>${table([[t("用途","Purpose"),""],t("來源","Source"),[t("金額","Amount"),"num"]],
     others.map(c=>[[c.note?esc(c.note):`<span class="unp">${t("還沒註記","Not set")}</span>`,""],[`${t("支票","Check")} #${esc(c.no)}・${esc(c.name)}`,"nw"],[money(c.left),"num"]]),
-    `<tfoot><tr><td colspan="2">${t("合計","Total")}</td><td class="num">${money(unused)}</td></tr></tfoot>`)}</div>` : "";
+    `<tfoot><tr><td colspan="2">${t("合計","Total")}</td><td class="num">${money(ckLeftSum)}</td></tr></tfoot>`)}</div>` : "";
   // 報名明細：一份報名一列。現金、支票分兩欄（加起來＝已收）；分次收的列出每次的日期和經手人
   const multi = R.scope==="all";
   const list = R.date ? rs.filter(r=>pDay.some(x=>x.r===r)) : rs;
@@ -2593,24 +2635,26 @@ function sheetMoney(rs){
   // 支票明細：獨立一張報表（支票明細＋其他收入）
   if(R.kind==="checks"){
     const body = ckSec + oSec || `<div class="empty">${R.date?t(`${mdText(R.date)} 沒有收到支票。`,`No checks received on ${mdText(R.date)}.`):t("目前沒有支票。","No checks yet.")}</div>`;
-    return {title: kindTitle("checks")+(R.date?`・${mdText(R.date)}`:""), sum: t(`<span>支票 <b>${cks.length}</b> 張</span><span>共 <b>${money(ckSum)}</b></span>${unused?`<span>其中其他收入 <b>${money(unused)}</b></span>`:""}`,`<span>Checks <b>${cks.length}</b></span><span>Total <b>${money(ckSum)}</b></span>${unused?`<span>Other income <b>${money(unused)}</b></span>`:""}`), body};
+    return {title: kindTitle("checks")+(R.date?`・${mdText(R.date)}`:""), sum: t(`<span>支票 <b>${cks.length}</b> 張</span><span>共 <b>${money(ckSum)}</b></span>${ckLeftSum?`<span>其中其他收入 <b>${money(ckLeftSum)}</b></span>`:""}`,`<span>Checks <b>${cks.length}</b></span><span>Total <b>${money(ckSum)}</b></span>${ckLeftSum?`<span>Other income <b>${money(ckLeftSum)}</b></span>`:""}`), body};
   }
   if(R.date){
-    return {title:`${kindTitle("money")}・${mdText(R.date)}`, sum:t(`<span>${mdText(R.date)} 收款 <b>${pDay.length}</b> 次</span><span>共 <b>${money(recvAll)}</b></span>`,`<span>Received on ${mdText(R.date)}: <b>${pDay.length}</b></span><span>Total <b>${money(recvAll)}</b></span>`) + recvTxt, body: bySec + dSec};
+    return {title:`${kindTitle("money")}・${mdText(R.date)}`, sum:t(`<span>${mdText(R.date)} 收款 <b>${pDay.length}</b> 次</span><span>共 <b>${money(recvAll)}</b></span>`,`<span>Received on ${mdText(R.date)}: <b>${pDay.length}</b></span><span>Total <b>${money(recvAll)}</b></span>`) + recvTxt, body: bySec + fSec + dSec};
   }
   const groups = R.scope==="all"
     ? [["lamp",t("點燈","Lamps")], ...evList().map(e=>[e.id,evName(e)])].map(([id,nm])=>[nm, rs.filter(r=>id==="lamp" ? r.form==="lamp" : inTab(r,id)), id==="lamp"]).filter(g=>g[1].length)
     : [[scopeName(R.scope), rs, R.scope==="lamp"]];
   let iRows=[], iTotal=0;
   groups.forEach(([nm,g,isLamp])=>{ if(multi) iRows.push({grp:esc(nm)}); itemLines(g,isLamp).forEach(l=>{ iTotal+=l[4]; iRows.push(l.slice(0,4)); }); });
+  const fBy={}; rs.forEach(r=>feesOf(r).forEach(x=>{ const o=(fBy[x.name]=fBy[x.name]||{n:0,a:0}); o.n++; o.a+=+x.amount||0; }));
+  if(Object.keys(fBy).length){ iRows.push({grp:t("另收款項","Extra items")}); Object.entries(fBy).forEach(([n,o])=>{ iTotal+=o.a; iRows.push([esc(n),[o.n+t(" 筆",""),"num"],["—","num"],[money(o.a),"num"]]); }); }
   const iSec = `<div class="rsec"><h3>${t("報名項目","Items")}<small>${t("含未繳費","incl. unpaid")}</small></h3>${table([[t("項目","Item"),""],[t("數量","Qty"),"num"],[t("單價","Price"),"num"],[t("金額","Amount"),"num"]], iRows, `<tfoot><tr><td colspan="3">${t("應收合計","Total due")}</td><td class="num">${money(iTotal)}</td></tr></tfoot>`)}</div>`;
   const recvR = rs.reduce((a,r)=>a+recvOf(r),0), outR = rs.reduce((a,r)=>a+Math.max(0,balOf(r)),0), nOut = rs.filter(r=>balOf(r)>0).length;
   const sum = EN() ? `<span>Registrations <b>${rs.length}</b></span><span>Due <b>${money(sumDue(rs))}</b></span><span>Received <b>${money(recvR)}</b> (${paid.length} paid in full)</span><span>Outstanding <b class="unp">${money(outR)}</b> (${nOut})</span>${sumWaive(rs)?`<span>Waived <b>${money(sumWaive(rs))}</b></span>`:""}`
     : `<span>報名 <b>${rs.length}</b> 筆</span><span>應收 <b>${money(sumDue(rs))}</b></span><span>已收 <b>${money(recvR)}</b>（繳清 ${paid.length} 筆）</span><span>未收 <b class="unp">${money(outR)}</b>（${nOut} 筆）</span>${sumWaive(rs)?`<span>減免 <b>${money(sumWaive(rs))}</b>（${rs.filter(waiveOf).length} 筆）</span>`:""}`;
   const wItems = HO_RPT ? (mineOnly ? HO_RPT.mine : HO_RPT.items) : null;
   const wSec = wItems ? `<div class="rsec"><h3>${mineOnly?t("我收的款在哪裡","Where my collections are"):t("款項在哪裡","Where the money is")}<small>${t("交款、入帳在「交款」頁處理","Handled on the Hand over page")}</small></h3>${hoWhereTable(wItems, mineOnly)}</div>` : "";
-  if(mineOnly) return {title:kindTitle("money"), sum: t(`<span>我收的 <b>${money(pAll.reduce((s,x)=>s+x.p.amount,0))}</b>（${pAll.length} 次）</span>`,`<span>I received <b>${money(pAll.reduce((s,x)=>s+x.p.amount,0))}</b> (${pAll.length})</span>`) + recvTxt, body: wSec + bySec + ckSec + oSec + dSec};
-  return {title:kindTitle("money"), sum: sum + recvTxt, body: iSec + wSec + bySec + dSec};
+  if(mineOnly) return {title:kindTitle("money"), sum: t(`<span>我收的 <b>${money(pAll.reduce((s,x)=>s+x.p.amount,0))}</b>（${pAll.length} 次）</span>`,`<span>I received <b>${money(pAll.reduce((s,x)=>s+x.p.amount,0))}</b> (${pAll.length})</span>`) + recvTxt, body: wSec + bySec + ckSec + oSec + fSec + dSec};
+  return {title:kindTitle("money"), sum: sum + recvTxt, body: iSec + fSec + wSec + bySec + dSec};
 }
 // 流年太歲表：十二生肖一覽＋已報名但犯太歲、還沒點太歲燈的人
 function renderReport(){
@@ -2704,7 +2748,7 @@ document.addEventListener("click", e=>{ if(!e.target.closest("[data-gounpaid]"))
 /* ================= 紀錄 ================= */
 // 報名處理紀錄：從每筆報名的處理紀錄整理出來（堂主、財務看全部；其他人只看自己經手的）。帳號與設定紀錄：後端「紀錄」分頁
 const LG = {tab:"reg", kind:"all", audit:null, err:false};
-const LOG_GROUP = {waive:"pay",contact:"edit",person:"edit",claim:"edit",paid:"pay",unpaid:"pay",editpay:"pay",card:"card",uncard:"card",cancel:"cancel",restore:"cancel",edit:"edit",seat:"seat"};
+const LOG_GROUP = {fee:"pay",unfee:"pay",waive:"pay",contact:"edit",person:"edit",claim:"edit",paid:"pay",unpaid:"pay",editpay:"pay",card:"card",uncard:"card",cancel:"cancel",restore:"cancel",edit:"edit",seat:"seat"};
 const logKinds = () => [["all",t("全部","All")],["pay",t("收款","Payments")],["card",t("點燈卡","Lamp cards")],["cancel",t("取消／恢復","Cancel / restore")],["edit",t("信眾修改","Devotee edits")]];
 // 紀錄分三種：報名處理（每份報名的處理紀錄）／交款與支票（錢）／帳號與設定。後兩種都存在試算表「紀錄」分頁，照動作分開
 const MONEY_ACT = ["支票註記","核對碼錯誤","交款送出","交款撤回","交款點收","交款退回","當面收款","入帳","交款作廢","入帳作廢","點收碼錯誤","匯入","取消匯入"];
