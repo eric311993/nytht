@@ -407,6 +407,11 @@ details.log li{margin:2px 0}
 .kumsg{color:var(--red);font-size:.85rem;width:100%}
 .rnote{white-space:pre-wrap;overflow-wrap:anywhere;font-size:.95rem}
 .sec h3 small{font-weight:400;margin-left:8px;letter-spacing:0}
+.modebox{width:100%;border:1px solid var(--line,#ddd6c8);border-radius:10px;padding:10px 12px;margin-top:6px}
+.modebox h3{font-size:1rem;margin:0 0 2px}
+.modebtns{display:flex;flex-wrap:wrap;gap:8px;margin-top:6px}
+.dangerb{color:#9b2c2c}
+.linkbtn.smalll{font-size:.8rem;margin-left:6px}
 .tools{display:flex;flex-wrap:wrap;align-items:flex-start;gap:4px 14px;width:100%}
 .tools .more{margin-left:auto;position:relative}
 .tools .more summary{list-style:none;cursor:pointer;color:var(--muted);font-size:.85rem;padding:4px;text-decoration:underline}
@@ -938,6 +943,9 @@ const API = {
 /* ================= 身分與權限 ================= */
 // admin 管理員（舊身分＝全部）、owner 堂主、finance 財務、web 網站管理員、volunteer 義工。真正的把關在後端 Code.gs，這裡只決定畫面
 let FEAT = [];   // 後端支援的功能（舊 Code.gs 沒有）
+// 報名卡的兩種修改模式：edit＝修改報名資料（聯絡人、備註、每一位、取消報名）；money＝修改金額與收款（收款、減免、另收款項）
+let MODE = null;
+const inMode = (r, k) => !!(MODE && MODE.ref===r.ref && MODE.kind===k);
 const myRole = () => sess()?.role || "volunteer";
 const canMoney = () => ["admin","owner","deputy","finance"].includes(myRole());        // 總帳、別人經手的付款、改回別人收的款
 const canSettings = () => ["admin","owner","deputy","web"].includes(myRole());
@@ -1065,7 +1073,7 @@ let LOADING = false;   // 登入後第一次讀報名名單時
 let BOOT = null;      // 登入時一起帶回來的設定和名單
 let SETTINGS = { lamp:{status:"open"}, events: CONFIG.events.map(e=>({...e})) };
 // 網頁版本號：每次推網頁就改這裡（日期＋當天第幾版）；NEED_BACKEND＝這版網頁需要的後端版本（舊的會提醒更新 Code.gs）
-const WEB_VERSION = "20261228v1", NEED_BACKEND = "20261228v1";
+const WEB_VERSION = "20261228v2", NEED_BACKEND = "20261228v2";
 // 版本比大小：20261206v3 → 日期、第幾版分開比
 const verKey = v => { const m=String(v||"").match(/^(\d{8})v(\d+)$/); return m ? +m[1]*1000 + +m[2] : 0; };
 const verLine = () => { const b=(SETTINGS&&SETTINGS.backendVersion)||""; return t(`網頁 ${WEB_VERSION}｜後端 ${b||"未更新"}`,`Web ${WEB_VERSION} | Backend ${b||"not updated"}`); };
@@ -1161,10 +1169,11 @@ function oweHTML(r){
 }
 function cardHTML(r, m){
   const q=F.q, paid=!!r.paid, void_=!!r.cancelled;
+  const seatLink = !(confirming&&confirming.ref===r.ref)&&!void_&&r.form==="lamp"&&hasWait(r) ? `<button class="btn ghost small" data-seat="${esc(r.ref)}" type="button">${t("分配候補燈位","Assign waitlisted lamps")}</button>` : "";   // 候補燈位：放在點燈那一區
   const secDim = name => F.item!=="all" && !LAMP_TYPES.includes(F.item) && F.item!==name ? " dim" : "";
   const seatChip = (p,t) => { const s=p.seats?p.seats[t]:undefined; const isLamp=r.form==="lamp";
     return `<span class="chip${isLamp&&!s?" wl":""}">${esc(lampDisp(t))}${isLamp?`<span class="seat">${s?hl(seatLabel(s),q):EN()?"Waitlist":"候補"}</span>`:""}</span>`; };
-  const lampSec = (r.lamps||[]).length ? `<div class="sec${r.form==="lamp"?"":secDim("蓮花福慧燈")}"><h3>${r.form==="lamp"?t("點燈","Lamps"):lampDisp("蓮花福慧燈")}</h3>${r.lamps.map(p=>`
+  const lampSec = (r.lamps||[]).length ? `<div class="sec${r.form==="lamp"?"":secDim("蓮花福慧燈")}"><h3>${r.form==="lamp"?t("點燈","Lamps"):lampDisp("蓮花福慧燈")}</h3>${seatLink}${r.lamps.map(p=>`
       ${peEditing(r,"lamps",p)?personForm(r,"lamps",p):`<div class="person${LAMP_TYPES.includes(F.item)&&!(p.lampTypes||[]).includes(F.item)?" dim":""}"><span class="nm">${hl(p.name,q)}</span>${peBtn(r,"lamps",p)}<span class="info">${p.gender?esc(genderText(p.gender))+"・":""}${esc(zText(p.zodiac))}・${t(`${p.age_xu??""} 歲`,`age ${p.age_xu??""}`)}</span><span class="info dates">${dateCell(p.birth,true)}</span>${p.address?`<span class="info dates">${t("住址：","Address: ")}${hl(p.address,q)}</span>`:""}
       ${r.form==="lamp"?`<div class="chips">${sortLamps(p.lampTypes).map(t=>seatChip(p,t)).join("")}</div>`:""}</div>`}`).join("")}</div>` : "";
   const soulSec = (r.chaodu||[]).length ? `<div class="sec${secDim("超渡牌位")}"><h3>${lampDisp("超渡牌位")}</h3>${r.chaodu.map(c=>`
@@ -1186,7 +1195,7 @@ function cardHTML(r, m){
   const total = r.totals ? grossOf(r) : null;   // 原價＋另收
   const feeEd = confirming && confirming.ref===r.ref && confirming.kind==="fee";
   const feeSec = feesOf(r).length||feeEd ? `<div class="sec"><h3>${t("另收款項","Extra items")}</h3>${feesOf(r).map(x=>`
-      <div class="person"><span class="nm">${esc(x.name)}</span><span class="info">${money(x.amount)}${x.by?`・${t("經手：","by ")}${esc(x.by)}`:""}${!void_&&!(confirming&&confirming.ref===r.ref)&&canDelFee(x)?` <button class="linkbtn" data-fdel="${esc(x.id)}" data-ref="${esc(r.ref)}" type="button">${t("刪除","Remove")}</button>`:""}</span></div>`).join("")}${feeEd?feeForm(r):""}</div>` : "";
+      <div class="person"><span class="nm">${esc(x.name)}</span><span class="info">${money(x.amount)}${x.by?`・${t("經手：","by ")}${esc(x.by)}`:""}${!void_&&inMode(r,"money")&&!(confirming&&confirming.ref===r.ref)&&canDelFee(x)?` <button class="linkbtn" data-fdel="${esc(x.id)}" data-ref="${esc(r.ref)}" type="button">${t("刪除","Remove")}</button>`:""}</span></div>`).join("")}${feeEd?feeForm(r):""}</div>` : "";
   let action;
   if(confirming && confirming.ref===r.ref && (confirming.kind==="contact"||confirming.kind==="waive"||confirming.kind==="person"||confirming.kind==="fee")) action="";
   else if(confirming && confirming.ref===r.ref){
@@ -1196,6 +1205,7 @@ function cardHTML(r, m){
     const pAmt = payDue(r), pp = k==="unpay"||k==="editpay" ? paysOf(r).find(x=>x.id===confirming.payId) : null;
     const ck = isPay && confirming.method==="check";
     const msg = EN() ? (k==="editpay" ? (ck ? `Edit payment — copy from the check.` : `Change this payment to cash ${money(pAmt)}? The payment date and who handled it stay the same.`) : k==="pay" ? (ck ? `Copy from the check. Handled by ${who}.` : `Have you received this amount in cash? It will be recorded as handled by ${who}.`)
+      : k==="unfee" ? (x=>`Remove the extra item "${esc(x?.name||"")}" ${money(x?.amount)}?`)(feesOf(r).find(y=>y.id===confirming.feeId))
       : k==="unpay" ? `Remove the payment of ${money(pp?.amount)}${pp?` (${payPText(pp)})`:""}?`
       : k==="card" ? `Have you given the lamp card to the devotee? It will be recorded as handled by ${who}.`
       : k==="uncard" ? `Change ${esc(r.ref)} back to "card not collected"?`
@@ -1203,6 +1213,7 @@ function cardHTML(r, m){
       : `Restore ${esc(r.ref)}? Lamp numbers will be assigned again (the same ones if still free).`)
       : k==="editpay" ? (ck ? `修改收款：照支票上印的填。` : `改成現金 ${money(pAmt)}？收款日期和經手人不變。`)
       : k==="pay" ? (ck ? `照支票上印的填。經手：${who}` : `確定已收到這筆現金？會記錄為「${who}」經手。`)
+      : k==="unfee" ? (x=>`確定要刪除另收款項「${esc(x?.name||"")}」${money(x?.amount)}？`)(feesOf(r).find(y=>y.id===confirming.feeId))
       : k==="unpay" ? `確定要撤銷這筆收款 ${money(pp?.amount)}${pp?`（${esc(payPText(pp))}）`:""}？`
       : k==="card" ? `確定已把點燈卡交給信眾？會記錄為「${esc(sess()?.name||"")}」經手。`
       : k==="uncard" ? `確定要把 ${esc(r.ref)} 改回「未領點燈卡」？`
@@ -1222,34 +1233,45 @@ function cardHTML(r, m){
       : `<button class="btn cardb" data-ask="card" data-ref="${esc(r.ref)}" type="button">${t("交點燈卡給信眾","Give lamp card to devotee")}</button>`;
   else action = paid ? `<a class="btn ghost" href="${printURL(r)}" target="_blank" rel="noopener">${t("列印報名表","Print form")}</a>` : `<button class="btn okb" data-ask="pay" data-ref="${esc(r.ref)}" type="button">${recvOf(r)>0?t(`再收款（還差 ${money(balOf(r))}）`,`Receive more (${money(balOf(r))} due)`):t("收款","Receive payment")}</button>`;
   const printTop = paid && !void_ && !(confirming&&confirming.ref===r.ref);   // 繳清後列印已經是大按鈕
-  const more = [
-      !void_&&r.form==="lamp"&&hasWait(r)?`<button class="linkbtn" data-seat="${esc(r.ref)}" type="button">${t("分配候補燈位","Assign waitlisted lamps")}</button>`:"",
-      paid&&!void_&&r.form==="lamp"&&!r.cardAt&&!cardTime(r)&&!(confirming&&confirming.ref===r.ref)?`<button class="linkbtn" data-ask="card" data-ref="${esc(r.ref)}" type="button">${t("交點燈卡給信眾","Give lamp card to devotee")}</button>`:"",
-      paid&&!void_&&r.form==="lamp"&&r.cardAt&&!(confirming&&confirming.ref===r.ref)?`<button class="linkbtn" data-ask="uncard" data-ref="${esc(r.ref)}" type="button">${t("改回未領點燈卡","Change back to card not collected")}</button>`:"",
-      !void_&&!paid&&!paysOf(r).length&&!(confirming&&confirming.ref===r.ref)?`<button class="linkbtn danger" data-ask="void" data-ref="${esc(r.ref)}" type="button">${t("取消報名","Cancel registration")}</button>`:"",
-    ].filter(Boolean);
-  const tools = `<div class="tools">
+  const busyC = !!(confirming&&confirming.ref===r.ref);
+  const canCt = FEAT.includes("editContact")&&["admin","owner","deputy","finance"].includes(myRole());
+  const canVoid = !void_&&!paid&&!paysOf(r).length;
+  const canEd = !void_ && (canCt || canEditPerson() || canVoid);
+  const canMon = !void_ && (canFeeUI() || (canWaiveUI()&&(balOf(r)>0||waiveOf(r))) || paysOf(r).some(canUnpayP) || feesOf(r).some(canDelFee));
+  const modeBox = busyC||void_ ? "" : inMode(r,"edit") ? `<div class="modebox"><h3>${t("修改報名資料","Edit registration")}</h3>
+      <p class="hint">${canEditPerson()?t("要改哪一位，按那一位右邊的「修改」。","To change a person, press Edit next to their name."):""}</p>
+      <div class="modebtns">${canCt?`<button class="btn ghost small" data-ask="contact" data-ref="${esc(r.ref)}" type="button">${t("修改聯絡人／備註","Contact / notes")}</button>`:""}
+      ${canVoid?`<button class="btn ghost small dangerb" data-ask="void" data-ref="${esc(r.ref)}" type="button">${t("取消這份報名","Cancel registration")}</button>`:""}
+      <button class="btn primary small" data-mode="" type="button">${t("完成","Done")}</button></div></div>`
+    : inMode(r,"money") ? `<div class="modebox"><h3>${t("修改金額與收款","Amounts and payments")}</h3>
+      <p class="hint">${paysOf(r).length?t("收款要修改或撤銷，按那一筆右邊的按鈕。已經交款的，要先到「帳務 → 交款」作廢那次交款。","To change or remove a payment, use the buttons next to it. If it has been handed over, void that hand-over first under Money → Hand over."):""}</p>
+      <div class="modebtns">${canFeeUI()?`<button class="btn ghost small" data-ask="fee" data-ref="${esc(r.ref)}" type="button">${t("＋ 另收款項","+ Extra item")}</button>`:""}
+      ${canWaiveUI()&&(balOf(r)>0||waiveOf(r))?`<button class="btn ghost small" data-ask="waive" data-ref="${esc(r.ref)}" type="button">${waiveOf(r)?t("修改減免","Edit waiver"):t("減免","Waive")}</button>`:""}
+      <button class="btn primary small" data-mode="" type="button">${t("完成","Done")}</button></div></div>` : "";
+  const tools = modeBox || `<div class="tools">
       ${printTop?"":`<a class="linkbtn" href="${printURL(r)}" target="_blank" rel="noopener">${t("列印報名表","Print form")}</a>`}
-      ${canFeeUI()&&!void_&&!(confirming&&confirming.ref===r.ref)?`<button class="linkbtn" data-ask="fee" data-ref="${esc(r.ref)}" type="button">${t("另收款項","Add extra item")}</button>`:""}
-      ${FEAT.includes("editContact")&&["admin","owner","deputy","finance"].includes(myRole())&&!(confirming&&confirming.ref===r.ref)?`<button class="linkbtn" data-ask="contact" data-ref="${esc(r.ref)}" type="button">${t("修改聯絡人／備註","Edit contact / notes")}</button>`:""}
-      ${more.length?`<details class="more"><summary>${t("更多","More")}</summary><div class="morebox">${more.join("")}</div></details>`:""}
+      ${!busyC&&canEd?`<button class="btn ghost small" data-mode="edit" data-ref="${esc(r.ref)}" type="button">${t("修改報名資料","Edit registration")}</button>`:""}
+      ${!busyC&&canMon?`<button class="btn ghost small" data-mode="money" data-ref="${esc(r.ref)}" type="button">${t("修改金額與收款","Amounts and payments")}</button>`:""}
     </div>`;
+  // 點燈卡：提早發卡、改回未領，放在點燈卡標籤旁邊；候補燈位放在點燈那一區
+  const cardLink = busyC||void_||!paid||r.form!=="lamp" ? "" : r.cardAt ? `<button class="linkbtn smalll" data-ask="uncard" data-ref="${esc(r.ref)}" type="button">${t("改回未領","Undo")}</button>`
+      : !cardTime(r) ? `<button class="linkbtn smalll" data-ask="card" data-ref="${esc(r.ref)}" type="button">${t("提早發卡","Give early")}</button>` : "";
   const part = !paid && !void_ && recvOf(r)>0;
   const status = (void_ ? `<span class="status void">${t("已取消","Cancelled")}</span>` : `<span class="status ${paid?"paid":part?"part":"unpaid"}">${paid?`${t("已繳清","Paid")} ${r.paidAt?fmtDate(r.paidAt):""}`:part?t("部分繳費","Part paid"):t("待繳費","Unpaid")}</span>`)
     + (!void_&&kuPendN(r)?`<span class="status cardwait">${t(`待擲杯 ${kuPendN(r)} 位`,`${kuPendN(r)} not cast`)}</span>`:"");
   // 收款明細：每一次收款一行（誰收、現金或支票、多少）；自己收的（管錢的人：全部）可以修改、撤銷
   const busy = confirming&&confirming.ref===r.ref;
-  const payList = paysOf(r).length ? `<ul class="pays">${paysOf(r).map(p=>`<li><span>${p.at?fmtDate(p.at):""}</span><span>${esc(payPText(p))}</span>${p.hidden?"":`<span>${t("經手：","by ")}${esc(p.by||"")}</span>`}${!busy&&!void_&&canUnpayP(p)?`<span class="pact">${payOK()?`<button class="linkbtn" data-ask="editpay" data-pay="${esc(p.id)}" data-ref="${esc(r.ref)}" type="button">${t("修改","Edit")}</button>`:""}<button class="linkbtn" data-ask="unpay" data-pay="${esc(p.id)}" data-ref="${esc(r.ref)}" type="button">${t("撤銷","Remove")}</button></span>`:""}</li>`).join("")}</ul>` : "";
+  const payList = paysOf(r).length ? `<ul class="pays">${paysOf(r).map(p=>`<li><span>${p.at?fmtDate(p.at):""}</span><span>${esc(payPText(p))}</span>${p.hidden?"":`<span>${t("經手：","by ")}${esc(p.by||"")}</span>`}${!busy&&!void_&&inMode(r,"money")&&canUnpayP(p)?`<span class="pact">${payOK()?`<button class="linkbtn" data-ask="editpay" data-pay="${esc(p.id)}" data-ref="${esc(r.ref)}" type="button">${t("修改","Edit")}</button>`:""}<button class="linkbtn" data-ask="unpay" data-pay="${esc(p.id)}" data-ref="${esc(r.ref)}" type="button">${t("撤銷","Remove")}</button></span>`:""}</li>`).join("")}</ul>` : "";
   return `<article class="card ${void_?"void":paid?"paid":"unpaid"}">
     <div class="card-head">
       <div><div class="ref">${hl(r.ref,q.replace(/-/g,""))}</div><div class="meta">${esc(formName(r))}・${t("報名","Submitted")} ${fmtDate(r.submittedAt)}${r.sample?`<span class="tag">${t("範例","Sample")}</span>`:""}${sameDay(r)?`<span class="tag tagday">${t("法會當天報名","Same-day")}</span>`:""}${r.lang==="en"?`<span class="tag">${t("英文報名","English form")}</span>`:""}${r.updatedAt?`<span class="tag">${t("信眾修改過","Edited by devotee")}</span>`:""}${r.addTo?`<span class="tag">${t("追加・原","Add-on to")} ${hl(r.addTo,q.replace(/-/g,""))}</span>`:""}${(ADDONS[r.ref]||[]).length?`<span class="tag">${t("有追加","Has add-on")} ${ADDONS[r.ref].map(esc).join(t("、",", "))}</span>`:""}${!void_&&hasWait(r)?`<span class="tag">${t("有候補","Waitlisted")}</span>`:""}</div></div>
-      ${status}${paid&&!void_&&r.form==="lamp"?(r.cardAt?`<span class="status cardin">${t("點燈卡已領","Card collected")} ${fmtDate(r.cardAt)}${r.cardBy?"・"+esc(r.cardBy):""}</span>`:(cardTime(r)?`<span class="status cardout">${t("點燈卡未領","Card not collected")}</span>`:`<span class="status cardwait">${t(`點燈卡 ${cardDay(recYear(r))?.getMonth()+1}/${cardDay(recYear(r))?.getDate()} 起發`,`Cards from ${cardDay(recYear(r))?.toLocaleDateString("en-US",{month:"short",day:"numeric"})}`)}</span>`)):""}
+      ${status}${paid&&!void_&&r.form==="lamp"?(r.cardAt?`<span class="status cardin">${t("點燈卡已領","Card collected")} ${fmtDate(r.cardAt)}${r.cardBy?"・"+esc(r.cardBy):""}</span>`:(cardTime(r)?`<span class="status cardout">${t("點燈卡未領","Card not collected")}</span>`:`<span class="status cardwait">${t(`點燈卡 ${cardDay(recYear(r))?.getMonth()+1}/${cardDay(recYear(r))?.getDate()} 起發`,`Cards from ${cardDay(recYear(r))?.toLocaleDateString("en-US",{month:"short",day:"numeric"})}`)}</span>`)):""}${cardLink}
     </div>
     ${confirming&&confirming.ref===r.ref&&confirming.kind==="waive" ? waiveForm(r) : ""}
     ${confirming&&confirming.ref===r.ref&&confirming.kind==="contact" ? contactForm(r) : `<div class="contact"><span>${t("聯絡人","Contact")} <b>${hl(r.contact.name,q)}</b></span><span class="phone">${esc(r.contact.phone)}</span>${r.contact.address?`<span class="addr">${esc(r.contact.address)}</span>`:""}</div>`}
     ${oweHTML(r)}
     ${lampSec}${kuSec}${douSec}${soulSec}${mealSec}${feeSec}${r.note?`<div class="sec"><h3>${t("備註","Notes")}</h3><div class="rnote">${esc(r.note)}</div></div>`:""}
-    <div class="foot"><span class="amt"><small>${kuPendN(r)?t("目前應繳","Due so far"):t("應繳","Amount due")}</small>${money(waiveOf(r)?dueOf(r):total)}${canWaiveUI()&&!r.cancelled&&(balOf(r)>0||waiveOf(r))&&!(confirming&&confirming.ref===r.ref)?`<button class="linkbtn wvlink" data-ask="waive" data-ref="${esc(r.ref)}" type="button">${waiveOf(r)?t("修改減免","Edit waiver"):t("減免","Waive")}</button>`:""}${waiveOf(r)?`<small class="partamt">${t(`${feeOf(r)?"原價＋另收":"原價"} ${money(total)}・減免 ${money(waiveOf(r))}`,`full ${money(total)} · waived ${money(waiveOf(r))}`)}${r.waive.reason?`（${esc(r.waive.reason)}）`:""}</small>`:""}${part?`<small class="partamt">${t(`已收 ${money(recvOf(r))}・還差 <b>${money(balOf(r))}</b>`,`paid ${money(recvOf(r))} · <b>${money(balOf(r))}</b> due`)}</small>`:""}${balOf(r)<0&&!void_?`<small class="partamt">${t(`多收 ${money(-balOf(r))}`,`overpaid ${money(-balOf(r))}`)}</small>`:""}</span>${action}${tools}</div>
+    <div class="foot"><span class="amt"><small>${kuPendN(r)?t("目前應繳","Due so far"):t("應繳","Amount due")}</small>${money(waiveOf(r)?dueOf(r):total)}${inMode(r,"money")&&canWaiveUI()&&!r.cancelled&&(balOf(r)>0||waiveOf(r))&&!(confirming&&confirming.ref===r.ref)?`<button class="linkbtn wvlink" data-ask="waive" data-ref="${esc(r.ref)}" type="button">${waiveOf(r)?t("修改減免","Edit waiver"):t("減免","Waive")}</button>`:""}${waiveOf(r)?`<small class="partamt">${t(`${feeOf(r)?"原價＋另收":"原價"} ${money(total)}・減免 ${money(waiveOf(r))}`,`full ${money(total)} · waived ${money(waiveOf(r))}`)}${r.waive.reason?`（${esc(r.waive.reason)}）`:""}</small>`:""}${part?`<small class="partamt">${t(`已收 ${money(recvOf(r))}・還差 <b>${money(balOf(r))}</b>`,`paid ${money(recvOf(r))} · <b>${money(balOf(r))}</b> due`)}</small>`:""}${balOf(r)<0&&!void_?`<small class="partamt">${t(`多收 ${money(-balOf(r))}`,`overpaid ${money(-balOf(r))}`)}</small>`:""}</span>${action}${tools}</div>
     ${payList}
     ${(r.payLog||[]).length?`<details class="log"><summary>${t("處理紀錄","History")}${t(`（${r.payLog.length}）`,` (${r.payLog.length})`)}</summary><ul>${r.payLog.map(l=>`<li>${fmtDate(l.at)}　${esc(l.by)}　${esc(LOG_TEXT(l))}</li>`).join("")}</ul></details>`:""}
   </article>`;
@@ -1353,12 +1375,9 @@ $("list").addEventListener("click", async e=>{
     catch(err){ ks.disabled=false; $("kuMsg").textContent=t("沒有存好，請再按一次。","Not saved. Please try again."); }
     return; }
   const fdel=e.target.closest("[data-fdel]");
-  if(fdel){ const ref=fdel.dataset.ref, r=ROWS.find(x=>x.ref===ref), x=r&&feesOf(r).find(y=>y.id===fdel.dataset.fdel); if(!x) return;
-    if(!confirm(t(`刪除另收款項「${x.name}」${money(x.amount)}？`,`Remove "${x.name}" ${money(x.amount)}?`))) return;
-    fdel.disabled=true;
-    try{ const rec=await API.removeFee(ref, x.id); const rr=ROWS.find(y=>y.ref===ref); Object.assign(rr, rec); if(!rec.fees) delete rr.fees; render(); }
-    catch(err){ fdel.disabled=false; alert(err.message==="over"?t("刪掉以後已收的錢會比應繳多，請先撤銷或修改收款。","Removing it would leave more paid than due. Remove or edit a payment first."):err.message==="not-mine"?t("只能刪自己加的，請找財務或堂主。","You can only remove items you added. Ask finance or the temple head."):t("沒有存好，請再按一次。","Not saved. Please try again.")); }
-    return; }
+  if(fdel){ confirming={ref:fdel.dataset.ref, kind:"unfee", feeId:fdel.dataset.fdel}; render(); return; }
+  const mo=e.target.closest("[data-mode]");
+  if(mo){ MODE = mo.dataset.mode ? {ref:mo.dataset.ref, kind:mo.dataset.mode} : null; confirming=null; render(); return; }
   const ask=e.target.closest("[data-ask]"); if(ask){ confirming={ref:ask.dataset.ref, kind:ask.dataset.ask, method:"cash", payId:ask.dataset.pay||null, coll:ask.dataset.coll||null, pid:ask.dataset.pid||null}; KUED=null;
     // 修改收款：帶入原本的付款資料
     if(ask.dataset.ask==="editpay"){ const r=ROWS.find(x=>x.ref===ask.dataset.ref), p=r&&paysOf(r).find(x=>x.id===ask.dataset.pay);
@@ -1380,6 +1399,11 @@ $("list").addEventListener("click", async e=>{
   const d=e.target.closest("[data-do]");
   if(!seat && !d) return;
   if(d && d.dataset.do==="back"){ confirming=null; render(); return; }
+  if(d && d.dataset.do==="unfee"){ const ref=d.dataset.ref, id=confirming&&confirming.feeId, box=d.closest(".confirm"), m=box&&box.querySelector(".cmsg");
+    d.disabled=true;
+    try{ const rec=await API.removeFee(ref, id); const rr=ROWS.find(y=>y.ref===ref); Object.assign(rr, rec); if(!rec.fees) delete rr.fees; confirming=null; render(); }
+    catch(err){ d.disabled=false; if(m) m.innerHTML=`<b class="unp">${err.message==="over"?t("刪掉以後已收的錢會比應繳多，請先撤銷或修改收款。","Removing it would leave more paid than due. Remove or edit a payment first."):err.message==="not-mine"?t("只能刪自己加的，請找財務或堂主。","You can only remove items you added. Ask finance or the temple head."):t("沒有存好，請再按一次。","Not saved. Please try again.")}</b>`; }
+    return; }
   if(d && d.dataset.do==="fee"){ const ref=d.dataset.ref, msg=$("feMsg"), nm=($("feName")?.value||"").trim(), amt=Number(($("feAmt")?.value||"").replace(/[$,\s]/g,""));
     if(!nm){ msg.innerHTML=`<b class="unp">${t("請填名稱。","Enter the item.")}</b>`; $("feName").focus(); return; }
     if(!(amt>0)){ msg.innerHTML=`<b class="unp">${t("請填金額。","Enter the amount.")}</b>`; $("feAmt").focus(); return; }
@@ -1446,7 +1470,7 @@ $("list").addEventListener("click", async e=>{
     if(kind==="seat" && hasWait(r)) alert(t("目前還是沒有空的燈位，這幾盞仍是候補。","There are still no free lamp numbers. These lamps stay on the waitlist."));
   }catch(err){
     btn.disabled=false; btn.textContent=t("確定","Confirm");
-    const box=btn.closest(".confirm"); const msg = err.message==="code-locked" ? t("核對碼錯太多次，請財務或堂主處理。","Too many wrong codes. Please ask finance or the temple head.") : err.message==="code-bad" ? t("核對碼不對。","Wrong receipt code.") : err.message==="check-finance" ? t("這張支票已登記過，餘額請財務或堂主處理。","This check is already on file. Please ask finance or the temple head to use its balance.") : err.message==="check"||err.message==="check-amount" ? t("請填支票戶名、支票號碼和支票金額。","Please enter the name on the check, the check number and the amount.") : err.message==="check-used" ? t("這張支票已經用完了。","This check has been fully used.") : err.message==="not-mine" ? t("這筆不是您收的款，要請堂主或財務改回。","You didn't receive this payment. Please ask the temple head or finance to change it.") : err.message==="paid" ? t("已經收過錢的報名不能取消，請先撤銷收款。","A registration with payments can't be cancelled. Remove the payments first.") : err.message==="over" ? t("收的金額超過還差的錢。","That's more than what's still due.") : err.message==="handed" ? t("這筆款已經送出交款，請堂主或財務處理。","This money has been handed over. Please ask the temple head or finance.") : err.message==="unpaid" ? t("還沒繳費，不能發點燈卡。請先收款。","Not paid yet, so the lamp card can't be given. Please receive payment first.") : t("網路有問題，還沒存好。請再按一次。","Network problem — not saved yet. Please press again.");
+    const box=btn.closest(".confirm"); const msg = err.message==="code-locked" ? t("核對碼錯太多次，請財務或堂主處理。","Too many wrong codes. Please ask finance or the temple head.") : err.message==="code-bad" ? t("核對碼不對。","Wrong receipt code.") : err.message==="check-finance" ? t("這張支票已登記過，餘額請財務或堂主處理。","This check is already on file. Please ask finance or the temple head to use its balance.") : err.message==="check"||err.message==="check-amount" ? t("請填支票戶名、支票號碼和支票金額。","Please enter the name on the check, the check number and the amount.") : err.message==="check-used" ? t("這張支票已經用完了。","This check has been fully used.") : err.message==="not-mine" ? t("這筆不是您收的款，要請堂主或財務改回。","You didn't receive this payment. Please ask the temple head or finance to change it.") : err.message==="paid" ? t("已經收過錢的報名不能取消，請先撤銷收款。","A registration with payments can't be cancelled. Remove the payments first.") : err.message==="over" ? t("收的金額超過還差的錢。","That's more than what's still due.") : err.message==="handed" ? t("這筆款已經交款。要改的話，請先到「帳務 → 交款」把那次交款作廢。","This money has already been handed over. To change it, first void that hand-over under Money → Hand over.") : err.message==="unpaid" ? t("還沒繳費，不能發點燈卡。請先收款。","Not paid yet, so the lamp card can't be given. Please receive payment first.") : t("網路有問題，還沒存好。請再按一次。","Network problem — not saved yet. Please press again.");
     if(box) box.querySelector(".cmsg").textContent=msg; else alert(msg);
   }
 });
@@ -1472,9 +1496,9 @@ function feeForm(r){
     <button class="btn ghost small" data-do="back" type="button">${t("返回","Back")}</button></div></div>`; }
 
 // 修改名單裡的一位（管理員、堂主）：姓名、性別、生日、住址。收過錢也可以改；金額、燈號不變
-const canEditPerson = () => FEAT.includes("editPerson") && ["admin","owner"].includes(myRole());
+const canEditPerson = () => { if(!FEAT.includes("editPerson")) return false; const r=myRole(); if(r==="admin"||r==="owner") return true; if(!FEAT.includes("editPol")) return false; const P=polOf(); return (r==="deputy"&&P.deputyEdit)||(r==="finance"&&P.financeEdit); };   // 副堂主、財務看「職責與權限」
 const peEditing = (r, coll, p) => confirming && confirming.kind==="person" && confirming.ref===r.ref && confirming.coll===coll && confirming.pid===p.pid;
-const peBtn = (r, coll, p) => canEditPerson() && !r.cancelled && p.pid && !(confirming&&confirming.ref===r.ref) ? `<button class="linkbtn pedit" data-ask="person" data-coll="${coll}" data-pid="${esc(p.pid)}" data-ref="${esc(r.ref)}" type="button">${t("修改","Edit")}</button>` : "";
+const peBtn = (r, coll, p) => inMode(r,"edit") && canEditPerson() && !r.cancelled && p.pid && !(confirming&&confirming.ref===r.ref) ? `<button class="linkbtn pedit" data-ask="person" data-coll="${coll}" data-pid="${esc(p.pid)}" data-ref="${esc(r.ref)}" type="button">${t("修改","Edit")}</button>` : "";
 // 生日表單的初始值：照信眾當初填的曆（國曆或農曆）
 function peInit(p){ const b=p.birth||{}, L=b.lunar||{}, S=b.solar||{}, sol=b.entered!=="lunar" && S.year;
   return sol ? {cal:"solar", y:S.year, m:S.month, d:S.day, leap:false, h:L.hour||""} : {cal:"lunar", y:L.year||"", m:L.month||"", d:L.day||"", leap:!!L.leap, h:L.hour||""}; }
@@ -2108,20 +2132,20 @@ const evKindOf = e => e.kind==="huanku" ? "huanku" : e.kind==="lidou" ? "lidou" 
 const itemsDirty = () => !!(DRAFT && canSettings() && SETUI.snap && JSON.stringify(DRAFT)!==SETUI.snap);
 // 交款職責（堂主、管理員）：設定 → 帳號。表格：每一列一個職位，每一欄一種權限；堂主固定，只顯示不能改
 // 點收和入帳分開：能點收、不能入帳的人，點收到的錢要再交給能入帳的人
-const HO_DEF = { deputyConfirm:true, deputyDeposit:false, deputyHand:true, deputyWaive:true, financeConfirm:false, financeDeposit:false, financeHand:true, financeWaive:false };   // 副堂主、財務預設不能入帳：點收的錢要再交給堂主
+const HO_DEF = { deputyConfirm:true, deputyDeposit:false, deputyHand:true, deputyWaive:true, deputyEdit:false, financeConfirm:false, financeDeposit:false, financeHand:true, financeWaive:false, financeEdit:false };   // 副堂主、財務預設不能入帳：點收的錢要再交給堂主
 const normPol = P => { ["deputy","finance"].forEach(r=>{ if(P[r+"Deposit"]==null) P[r+"Deposit"]=false; if(P[r+"Deposit"]) P[r+"Confirm"]=true; if(!P[r+"Deposit"]) P[r+"Hand"]=true; }); return P; };
 const polOf = () => normPol(Object.assign({}, HO_DEF, (SETTINGS&&SETTINGS.handover)||{}));
 let POLD = null;   // 表格上改了、還沒儲存的
-const POL_COLS = () => [["Confirm",t("可以<br>點收","Check<br>in")],["Deposit",t("可以<br>入帳","Deposit")],["Waive",t("可以<br>減免","Waive")],["Hand",t("自己收的款<br>要交出去","Hands over<br>own payments")]];
+const POL_COLS = () => [["Confirm",t("可以<br>點收","Check<br>in")],["Deposit",t("可以<br>入帳","Deposit")],["Waive",t("可以<br>減免","Waive")],...(FEAT.includes("editPol")?[["Edit",t("可以修改<br>信眾資料","Edit<br>people")]]:[]),["Hand",t("自己收的款<br>要交出去","Hands over<br>own payments")]];
 function renderPol(){
   const box=$("polBox"), ok=["owner","admin"].includes(myRole()); box.hidden=!ok; if(!ok) return;
   const P=POLD||polOf();
   const cell=(r,c)=>{ const k=r+c, lock=(c==="Confirm"&&P[r+"Deposit"])||(c==="Hand"&&!P[r+"Deposit"]);
     return `<td><input type="checkbox" data-hpol="${k}" ${P[k]?"checked":""} ${lock?"disabled":""} aria-label="${k}"></td>`; };
   const fixed=on=>`<td><input type="checkbox" ${on?"checked":""} disabled></td>`;
-  box.innerHTML=`<div class="pwcard hopol"><h3>${t("交款職責","Hand-over roles")}</h3>
+  box.innerHTML=`<div class="pwcard hopol"><h3>${t("職責與權限","Roles and permissions")}</h3>
     <table class="poltab"><thead><tr><th></th>${POL_COLS().map(([,h])=>`<th>${h}</th>`).join("")}</tr></thead><tbody>
-      <tr class="fixed"><th>${t("堂主","Temple head")}</th>${fixed(true)}${fixed(true)}${fixed(true)}${fixed(false)}</tr>
+      <tr class="fixed"><th>${t("堂主","Temple head")}</th>${POL_COLS().map(([c])=>fixed(c!=="Hand")).join("")}</tr>
       ${[["deputy",t("副堂主","Deputy")],["finance",t("財務","Finance")]].map(([r,nm])=>`<tr><th>${nm}</th>${POL_COLS().map(([c])=>cell(r,c)).join("")}</tr>`).join("")}
     </tbody></table>
     <p class="polnote">${t("堂主固定，不能改。能入帳的一定能點收；不能入帳的人，點收到的錢和自己收的錢都要再交給能入帳的人。減免一定要寫原因。網站管理員、義工收的款一定要交。","The temple head's row is fixed. Anyone who can deposit can also check in; anyone who can't deposit must hand everything on to someone who can. Waivers always need a reason. Website admins and volunteers always hand over.")}</p>

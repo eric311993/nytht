@@ -1123,7 +1123,7 @@ function editPay_(me, ref, pay) {
   const d = f.rec, i = pay.payId ? d.payments.findIndex(x => x.id === String(pay.payId)) : d.payments.length - 1, old = d.payments[i];
   if (!old || d.cancelled) return { ok: false, error: "unpaid" };
   if (!canMoney_(me) && !payMine_(me, old)) return { ok: false, error: "not-mine" };
-  if (!canMoney_(me) && payLocked_(d, old)) return { ok: false, error: "handed" };   // 已送出交款的款，義工不能再改
+  if (payLocked_(d, old)) return { ok: false, error: "handed" };   // 已送出交款的款，誰都不能直接改：要先作廢那次交款（帳才對得起來）
   const amount = old.amount, p = Object.assign({}, old, { cash: amount, checkName: "", checkNo: "", checkAmt: "", checkPart: 0 });
   delete p.note; delete p.byCode; delete p.amount;
   let ckNote = "";
@@ -1141,7 +1141,7 @@ function removePay_(me, ref, payId) {
   const d = f.rec, i = payId ? d.payments.findIndex(x => x.id === String(payId)) : d.payments.length - 1, p = d.payments[i];
   if (!p) return { ok: false, error: "unpaid" };
   if (!canMoney_(me) && !payMine_(me, p)) return { ok: false, error: "not-mine" };   // 別人收的款，要堂主或財務才能改回
-  if (!canMoney_(me) && payLocked_(d, p)) return { ok: false, error: "handed" };
+  if (payLocked_(d, p)) return { ok: false, error: "handed" };   // 同上：管錢的人也要先作廢交款
   const pays = d.payments.slice(); pays.splice(i, 1);
   writePays_(f, pays);
   addLog_(f, { action: "unpaid", by: me.name, byId: me.id, at: new Date().toISOString(), amount: p.amount, payId: p.id, from: payDesc_(p) });
@@ -1206,7 +1206,11 @@ function editContact_(me, ref, c) {
 }
 // 後台修改名單裡的一位：姓名、性別、生日、住址（管理員、堂主；收過錢也可以改）
 // 這幾樣不影響金額，燈種、燈數、人數不能在這裡改。燈號不變。改了什麼記在紀錄裡
-const canEditPerson_ = u => ["admin", "owner"].includes(u.role);
+function canEditPerson_(u) {   // 管理員、堂主固定可以；副堂主、財務看「職責與權限」
+  if (u.role === "admin" || u.role === "owner") return true;
+  const P = hoPolicyOf_(getSettings_());
+  return (u.role === "deputy" && P.deputyEdit) || (u.role === "finance" && P.financeEdit);
+}
 function birthOK_(b) {
   if (!b || !b.lunar) return null;
   const n = (v, lo, hi) => { const x = Math.floor(Number(v)); return x >= lo && x <= hi ? x : null; };
@@ -1637,8 +1641,8 @@ function sheet_(name) {
 // 同一次呼叫裡帳號、設定只讀一次（MEMO_），也暫存在快取裡 5 分鐘（寫入時清掉）
 let T0_ = 0, MEMO_ = {};
 // 後端版本號：每次改 Code.gs 就改這裡（日期＋當天第幾版）。後台和報名頁最下面會顯示
-const BACKEND_VERSION = "20261228v1";
-const FEATURES_ = ["payMethod", "roles", "handover", "partPay", "huanku", "lidou", "editContact", "waive", "editPerson", "hoTo", "claim", "fee", "note"];
+const BACKEND_VERSION = "20261228v2";
+const FEATURES_ = ["payMethod", "roles", "handover", "partPay", "huanku", "lidou", "editContact", "waive", "editPerson", "hoTo", "claim", "fee", "note", "editPol"];
 const CACHE_TTL_ = 300;
 function cacheGet_(k) { try { const v = CacheService.getScriptCache().get(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
 function cachePut_(k, v) { try { const s = JSON.stringify(v); if (s.length < 90000) CacheService.getScriptCache().put(k, s, CACHE_TTL_); } catch (e) {} }
@@ -1656,8 +1660,8 @@ function out_(obj) {
 const HO_HEAD = ["編號", "類型", "狀態", "交款人id", "交款人", "建立時間", "建立者", "確認時間", "確認者", "現金", "支票金額", "支票張數", "明細", "備註", "確認者id", "交給id", "交給"];
 // 交款職責（設定 → 帳號）：副堂主、財務各自能不能點收、入帳、減免，自己收的款要不要交出去
 // 點收和入帳分開：能點收但不能入帳的人，點收到的錢算在自己手上，要再交給能入帳的人
-const HO_DEFAULT = { deputyConfirm: true, deputyDeposit: false, deputyHand: true, deputyWaive: true, financeConfirm: false, financeDeposit: false, financeHand: true, financeWaive: false };
-const HO_KEYS = ["deputyConfirm", "deputyDeposit", "deputyHand", "deputyWaive", "financeConfirm", "financeDeposit", "financeHand", "financeWaive"];
+const HO_DEFAULT = { deputyConfirm: true, deputyDeposit: false, deputyHand: true, deputyWaive: true, deputyEdit: false, financeConfirm: false, financeDeposit: false, financeHand: true, financeWaive: false, financeEdit: false };
+const HO_KEYS = ["deputyConfirm", "deputyDeposit", "deputyHand", "deputyWaive", "deputyEdit", "financeConfirm", "financeDeposit", "financeHand", "financeWaive", "financeEdit"];
 const hoPolicyOf_ = s => {
   const P = Object.assign({}, HO_DEFAULT, (s && s.handover) || {});
   ["deputy", "finance"].forEach(r => {
