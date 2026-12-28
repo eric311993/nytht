@@ -1106,7 +1106,16 @@ function editContact_(me, ref, c) {
   if (!canMoney_(me)) return { ok: false, error: "auth" };
   const f = findRow_(ref);
   if (!f) return { ok: false, error: "not-found" };
-  return setContact_(f, c, me.name, me.id, true);
+  const res = setContact_(f, c, me.name, me.id, true);
+  if (!res.ok || !c || c.note === undefined) return res;
+  // 備註（信眾報名時填的；後台可以改，改了記在紀錄裡）
+  const d = f.rec, old = String(d.note || ""), note = String(c.note == null ? "" : c.note).replace(/\r/g, "").trim().slice(0, 500);
+  if (note === old) return res;
+  if (note) d.note = note; else delete d.note;
+  writeData_(f, d);
+  addLog_(f, { action: "note", by: me.name, byId: me.id, at: new Date().toISOString(), from: old });
+  d.payLog = f.rec.payLog;
+  return { ok: true, record: d };
 }
 // 後台修改名單裡的一位：姓名、性別、生日、住址（管理員、堂主；收過錢也可以改）
 // 這幾樣不影響金額，燈種、燈數、人數不能在這裡改。燈號不變。改了什麼記在紀錄裡
@@ -1541,8 +1550,8 @@ function sheet_(name) {
 // 同一次呼叫裡帳號、設定只讀一次（MEMO_），也暫存在快取裡 5 分鐘（寫入時清掉）
 let T0_ = 0, MEMO_ = {};
 // 後端版本號：每次改 Code.gs 就改這裡（日期＋當天第幾版）。後台和報名頁最下面會顯示
-const BACKEND_VERSION = "20261219v1";
-const FEATURES_ = ["payMethod", "roles", "handover", "partPay", "huanku", "lidou", "editContact", "waive", "editPerson", "hoTo", "claim", "fee"];
+const BACKEND_VERSION = "20261228v1";
+const FEATURES_ = ["payMethod", "roles", "handover", "partPay", "huanku", "lidou", "editContact", "waive", "editPerson", "hoTo", "claim", "fee", "note"];
 const CACHE_TTL_ = 300;
 function cacheGet_(k) { try { const v = CacheService.getScriptCache().get(k); return v ? JSON.parse(v) : null; } catch (e) { return null; } }
 function cachePut_(k, v) { try { const s = JSON.stringify(v); if (s.length < 90000) CacheService.getScriptCache().put(k, s, CACHE_TTL_); } catch (e) {} }
